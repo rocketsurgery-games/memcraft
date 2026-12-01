@@ -25,7 +25,7 @@ moved: hairy -> shaving
 
 *server-1*
 
-server-1 on mem-a1f7, base af1c65a.
+server-1 on [mem-a1f7](/mem/yaks/a1/mem-a1f7.md), base af1c65a.
 
 Decision: new crate crates/memcraft-server (axum + tower-http ServeDir), one world dir, no auth. Endpoints: GET /api/world (JSON probe: name), GET /api/world/files (level.dat + db/* packed), PUT /api/world/columns (edited columns), static web dist as fallback.
 

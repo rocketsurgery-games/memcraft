@@ -20,7 +20,7 @@ Scope depends on the open question on the parent yak: view-only, or moving items
 
 *herd*
 
-Scope per Joel (mem-f4c5 answer 2): view-only first — open a chest/furnace/etc. UI showing its slots from the block entity. Item moves split out to mem-834e.
+Scope per Joel ([mem-f4c5](/mem/yaks/f4/mem-f4c5.md) answer 2): view-only first — open a chest/furnace/etc. UI showing its slots from the block entity. Item moves split out to [mem-834e](/mem/yaks/83/mem-834e.md).
 
 #### 2026-11-02T02:53:40Z
 
@@ -50,7 +50,7 @@ Checkpoint: containers.rs (slot reading, double-chest pairing, tests), container
 
 *chest-1*
 
-Commits 5f8c67c + 3346d5b (local, not pushed). Right-click a chest/trapped chest/barrel/hopper/dropper/dispenser/furnace family/brewing stand/shulker box opens a read-only inventory window (containers.rs: layouts + double-chest pairing via pairx/pairz with adjacency fallback, top half = lower x/z; container_view.rs: panel/OpenContainer; targeting hook; menu help; README; drive.js CHEST stage + camera unit test). E or Esc or Close button closes; Esc leaves the pointer free, E/Close relock. Evidence: cargo test --workspace ok, clippy (native + wasm32) clean, browser drive CHEST=1 CAM=90.5,77.8,110.5,270,5: window shows 9x3 with 11 stacks, 0 block edits by stage; screenshots chest-before/open/esc attached. Gaps: no item names/tooltips (unknown ids show number); double-chest top/bottom order unverified vs PE, no double chest in sample world (synthetic tests only); right-click doesn't close; entities.rs held_icon duplicates icon mapping (follow-up); move items = mem-834e; furnace/brewing progress not shown; drive stage timing-sensitive under SwiftShader.
+Commits 5f8c67c + 3346d5b (local, not pushed). Right-click a chest/trapped chest/barrel/hopper/dropper/dispenser/furnace family/brewing stand/shulker box opens a read-only inventory window (containers.rs: layouts + double-chest pairing via pairx/pairz with adjacency fallback, top half = lower x/z; container_view.rs: panel/OpenContainer; targeting hook; menu help; README; drive.js CHEST stage + camera unit test). E or Esc or Close button closes; Esc leaves the pointer free, E/Close relock. Evidence: cargo test --workspace ok, clippy (native + wasm32) clean, browser drive CHEST=1 CAM=90.5,77.8,110.5,270,5: window shows 9x3 with 11 stacks, 0 block edits by stage; screenshots chest-before/open/esc attached. Gaps: no item names/tooltips (unknown ids show number); double-chest top/bottom order unverified vs PE, no double chest in sample world (synthetic tests only); right-click doesn't close; entities.rs held_icon duplicates icon mapping (follow-up); move items = [mem-834e](/mem/yaks/83/mem-834e.md); furnace/brewing progress not shown; drive stage timing-sensitive under SwiftShader.
 
 #### 2026-11-02T04:34:30Z
 

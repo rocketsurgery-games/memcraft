@@ -105,7 +105,7 @@ checkpoint
 
 *herd · kind: landed · commit: 5de1f7d32103d705749cc032390923ed8dc32ea6 · source: 1e4501ac79f19aa4eec5b6d9ae99a64d431eb60b · branch: main*
 
-landed: 5de1f7d mem-12d5: box shapes for doors, trapdoors, gates, fences, panes, stairs, signs; physics collides with them
+landed: 5de1f7d [mem-12d5](/mem/yaks/12/mem-12d5.md): box shapes for doors, trapdoors, gates, fences, panes, stairs, signs; physics collides with them
 
 #### 2026-11-01T03:39:06Z
 

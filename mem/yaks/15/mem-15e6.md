@@ -120,4 +120,4 @@ moved: shaving -> shorn
 
 *herd-memcraft*
 
-History note: a48f18b landed as an empty commit (staging slip); the paintings files are in 3c0db4d (labelled mem-dc6b). main's tree is complete; not rewriting pushed history.
+History note: a48f18b landed as an empty commit (staging slip); the paintings files are in 3c0db4d (labelled [mem-dc6b](/mem/yaks/dc/mem-dc6b.md)). main's tree is complete; not rewriting pushed history.

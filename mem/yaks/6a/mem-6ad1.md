@@ -11,7 +11,7 @@ depends_on:
 - mem-6934
 ---
 
-Right-clicking a lever flips its data bit (on/off); a button sets its pressed bit and pops back after ~1s (stone 20 ticks, wood 30). No redstone propagation (out of scope, see simulation yak). Needs lever/button shapes in blocks::shape if they still draw as cubes. Interaction takes precedence over placing when the target is interactable (same rule as mem-1457). Verify: unit test for the data-bit flip; headless drive showing the lever changes on click.
+Right-clicking a lever flips its data bit (on/off); a button sets its pressed bit and pops back after ~1s (stone 20 ticks, wood 30). No redstone propagation (out of scope, see simulation yak). Needs lever/button shapes in blocks::shape if they still draw as cubes. Interaction takes precedence over placing when the target is interactable (same rule as [mem-1457](/mem/yaks/14/mem-1457.md)). Verify: unit test for the data-bit flip; headless drive showing the lever changes on click.
 
 #### 2026-11-01T23:40:27Z
 
@@ -48,7 +48,7 @@ What changed:
 
 - interact.rs: a lever (69) flips bit 8; a button (77 stone, 143 wood) sets bit 8 and swallows further clicks while down (no placing, no extended press).
 - buttons.rs: PendingReleases (tick counter driven by elapsed seconds, 20 ticks/s; stone 20, wood 30) + release_buttons system, which clears the bit only if the block is still a pressed button. targeting::edit_blocks schedules a release on a press.
-- Lever/button shapes already existed in blocks::model (mem-12d5), so no shape work.
+- Lever/button shapes already existed in blocks::model ([mem-12d5](/mem/yaks/12/mem-12d5.md)), so no shape work.
 - debug_view.rs: ?cam=x,y,z,yaw,pitch (browser) / MEMCRAFT_CAM (native) start view, so the drive can aim; drive.js LEVER=1 stage. Also fixed drive.js: the lock click moved the mouse 440 px, which turned the view 28 degrees; it now moves first and waits.
 - Menu help, README, main.rs doc updated.
 
@@ -68,7 +68,7 @@ Herd: HEAD a48f18b has the tree of 1569374, so the paintings/item-frame changes 
 
 *herd-memcraft*
 
-Landed a354d0d on main (with mem-c910). Delta's worktree merge dropped lever-1's interact.rs change; herd re-applied it from 33eb977. Herd evidence on main: 100 viewer tests, clippy native+wasm clean, web build OK, drive CAM=119.5,66.0,12.5,180,12 LEVER=1 logs 'toggled (69, 3) at [119, 65, 9] ... now (69, 11)' and the screenshot shows the lever flipped. Gap: button pop-back seen in unit tests only.
+Landed a354d0d on main (with [mem-c910](/mem/yaks/c9/mem-c910.md)). Delta's worktree merge dropped lever-1's interact.rs change; herd re-applied it from 33eb977. Herd evidence on main: 100 viewer tests, clippy native+wasm clean, web build OK, drive CAM=119.5,66.0,12.5,180,12 LEVER=1 logs 'toggled (69, 3) at [119, 65, 9] ... now (69, 11)' and the screenshot shows the lever flipped. Gap: button pop-back seen in unit tests only.
 
 #### 2026-11-02T01:14:25Z
 

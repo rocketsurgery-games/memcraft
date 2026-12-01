@@ -52,7 +52,7 @@ Decision: key is B (E is fly-up). While the picker is open B is typed into the s
 
 Decision: closing leaves the pointer free and the next click relocks (as the yak says), so the menu shows after Esc; rejected relocking on close like the sign editor, because browsers give no user activation to an Esc keydown and a lock request there can fail.
 
-Decision: pick-block maps the world block to its catalog entry (`catalog::nearest`: exact, then data&7, data&3, then first entry of the id), so a sideways log or a north stair picks the plain catalog block (orientation is mem-b3b2); a block with no entry (lit furnace) picks nothing. Rejected storing the raw world (id,data): upper door halves and double slabs would become unplaceable hotbar blocks.
+Decision: pick-block maps the world block to its catalog entry (`catalog::nearest`: exact, then data&7, data&3, then first entry of the id), so a sideways log or a north stair picks the plain catalog block (orientation is [mem-b3b2](/mem/yaks/b3/mem-b3b2.md)); a block with no entry (lit furnace) picks nothing. Rejected storing the raw world (id,data): upper door halves and double slabs would become unplaceable hotbar blocks.
 
 ![picker-open](mem-d0e5/picker-open.png)
 

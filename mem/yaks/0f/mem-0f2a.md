@@ -40,7 +40,7 @@ Output: 256 chunks and 89 block entities in about 0.2 s, giving a 633 KB zip.
 - `cargo test`: 4 converter tests against My World (one region, 256 chunks; gzipped Java `level.dat`; all 24 signs with text; surface air is sky-lit). Clippy is clean.
 - An independent read-back with `prismarine-provider-anvil` 1.12.2 (the loader mcraft.fun's server uses) found 256 chunks with sensible block counts. Air above y=60 had 3,950,281 sky-lit blocks against 890 dark. Every sign's text round-trips, e.g. "i love / this / waterfall".
 
-Next: mem-ef1e, loading it in the actual browser client.
+Next: [mem-ef1e](/mem/yaks/ef/mem-ef1e.md), loading it in the actual browser client.
 
 #### 2026-10-29T01:59:03Z
 

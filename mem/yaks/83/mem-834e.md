@@ -11,7 +11,7 @@ depends_on:
 - mem-5d8c
 ---
 
-Follow-up to view-only containers (mem-5d8c). Moving items between a container and the hotbar means the hotbar holds items as well as blocks (icons and names for ~200 items) and edits are written to the block entity.
+Follow-up to view-only containers ([mem-5d8c](/mem/yaks/5d/mem-5d8c.md)). Moving items between a container and the hotbar means the hotbar holds items as well as blocks (icons and names for ~200 items) and edits are written to the block entity.
 
 #### 2026-11-02T08:32:33Z
 

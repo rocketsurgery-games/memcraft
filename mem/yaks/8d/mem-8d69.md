@@ -111,7 +111,7 @@ checkpoint
 
 *herd · kind: landed · commit: 918ad0c3f880df046982f3c25500cd9db5523416 · source: 292326cb3f6770e798aa809ebe4514f4e84fc5e1 · branch: main*
 
-landed: 918ad0c mem-8d69: block catalog with names, categories and icons
+landed: 918ad0c [mem-8d69](/mem/yaks/8d/mem-8d69.md): block catalog with names, categories and icons
 
 #### 2026-11-01T01:58:51Z
 

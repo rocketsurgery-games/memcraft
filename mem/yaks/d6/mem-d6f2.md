@@ -25,12 +25,12 @@ drive.js: Esc shows the menu (screenshot), Resume relocks (pointer-lock state lo
 
 *delta:herd · kind: claim*
 
-Claim (delta:herd) for worker `delta:menu-1`. Bevy UI only (Joel, mem-4fcd answer 3).
+Claim (delta:herd) for worker `delta:menu-1`. Bevy UI only (Joel, [mem-4fcd](/mem/yaks/4f/mem-4fcd.md) answer 3).
 
 Scope:
 
 - A pause menu that appears whenever the pointer is unlocked (Esc, lost focus, browser releasing lock), and hides when the pointer is locked again. Today's "click to lock" behaviour becomes a "Resume" button plus click-on-world-to-resume; the click that resumes must not break or place (keep tgt-1's guard).
-- Items for now: Resume; a short controls help panel (move the current help text there if it lives elsewhere in the UI; keep README in sync); a disabled/placeholder "Save" entry with a clear hook (an event or a `MenuAction` enum) that mem-5219 will wire up. No settings yet.
+- Items for now: Resume; a short controls help panel (move the current help text there if it lives elsewhere in the UI; keep README in sync); a disabled/placeholder "Save" entry with a clear hook (an event or a `MenuAction` enum) that [mem-5219](/mem/yaks/52/mem-5219.md) will wire up. No settings yet.
 - Movement/look/targeting/hotbar keys are ignored while the menu is open.
 - Small module `menu.rs`, minimal changes to `controls.rs`/`main.rs`. Workers on doors (`targeting.rs`, new `interact.rs`) and paintings (`entities.rs`) are active; avoid editing their files.
 - Out of scope: Save itself, settings, block picker.
@@ -88,7 +88,7 @@ menu-2 start: checkout /home/user/memcraft-3, base 0a53ca6, wip commit 6762cae (
 
 Decision: buttons are detected through `Interaction` on `Button` inside `grab_pointer` (ignores the LOCK click while any button is hovered/pressed), not UI picking or backdrop observers: one rule, same on native and web.
 Decision: no Esc-to-close. Browsers don't deliver Esc while the pointer is locked and can't relock from an Esc keydown; Resume or a scene click closes the menu. Uniform native/web.
-Decision: Save is shown greyed as "Save (not available)" rather than hidden. `SaveAvailable(bool)` resource + `SaveRequested` message are the hook for mem-5219; no saving implemented.
+Decision: Save is shown greyed as "Save (not available)" rather than hidden. `SaveAvailable(bool)` resource + `SaveRequested` message are the hook for [mem-5219](/mem/yaks/52/mem-5219.md); no saving implemented.
 Decision: movement/physics (walk gravity too) pauses while the menu is open: look/toggle_mode/scroll/fly/walk and hotbar keys are gated with `.run_if(pointer_locked)`.
 Decision: menu hangs at fixed 200 px top padding so toggling the help text doesn't shift the buttons (centered layout made Controls clicks miss).
 Done: commit d128447 on main (local, not pushed; wip commits 6762cae ab491a5 a1a7434). Files: menu.rs (new), controls.rs, hotbar.rs, main.rs, web/drive.js, README.md.
@@ -99,7 +99,7 @@ Gaps: no Esc-to-close; Save is only a hook; drive.js button coordinates assume 1
 
 *herd-memcraft*
 
-Landed 1569374 on main (menu-2's d128447 squashed with its wip commits). Herd re-ran on main: cargo test --workspace (66 viewer tests), clippy native+wasm clean, web/build.sh OK. Gaps: no Esc-to-close (browser limitation), Save is a hook only (mem-5219), drive.js coords assume 1280x720.
+Landed 1569374 on main (menu-2's d128447 squashed with its wip commits). Herd re-ran on main: cargo test --workspace (66 viewer tests), clippy native+wasm clean, web/build.sh OK. Gaps: no Esc-to-close (browser limitation), Save is a hook only ([mem-5219](/mem/yaks/52/mem-5219.md)), drive.js coords assume 1280x720.
 
 #### 2026-11-01T23:21:21Z
 

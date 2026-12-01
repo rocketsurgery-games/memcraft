@@ -42,19 +42,19 @@ picked up
 
 *herd*
 
-Answers recorded (herd): (1) write back into the PE LevelDB world (mem-a86b); (2) read-only Pages build: in-memory edits plus a simple download fallback, IndexedDB not needed; (3) axum server mem-a1f7 after writer and native save; (4) native load from a dir arg, save in place with backup. Unblocks mem-a86b.
+Answers recorded (herd): (1) write back into the PE LevelDB world ([mem-a86b](/mem/yaks/a8/mem-a86b.md)); (2) read-only Pages build: in-memory edits plus a simple download fallback, IndexedDB not needed; (3) axum server [mem-a1f7](/mem/yaks/a1/mem-a1f7.md) after writer and native save; (4) native load from a dir arg, save in place with backup. Unblocks [mem-a86b](/mem/yaks/a8/mem-a86b.md).
 
 #### 2026-11-01T15:33:27Z
 
 *delta:herd*
 
-delta:writer-1 on mem-a86b, thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADtzhZIBxBBCaHaBp8ZDPqDsZufUZIx8, base 48ed523.
+delta:writer-1 on [mem-a86b](/mem/yaks/a8/mem-a86b.md), thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADtzhZIBxBBCaHaBp8ZDPqDsZufUZIx8, base 48ed523.
 
 #### 2026-11-01T15:44:39Z
 
 *delta:herd*
 
-delta:menu-1 on mem-d6f2 (game menu), thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADupIZIBxBBCaHaBp8ZDPqDsZufUZIx8, base 48ed523, started Sun Nov  1 15:44:39 UTC 2026.
+delta:menu-1 on [mem-d6f2](/mem/yaks/d6/mem-d6f2.md) (game menu), thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADupIZIBxBBCaHaBp8ZDPqDsZufUZIx8, base 48ed523, started Sun Nov  1 15:44:39 UTC 2026.
 
 #### 2026-11-02T01:15:27Z
 
@@ -66,7 +66,7 @@ moved: hairy -> shaving
 
 *herd-memcraft*
 
-All children shorn: writer mem-a86b, native save mem-dc6b, browser zip/save feedback mem-5219, world server mem-a1f7. Main 9098f50.
+All children shorn: writer [mem-a86b](/mem/yaks/a8/mem-a86b.md), native save [mem-dc6b](/mem/yaks/dc/mem-dc6b.md), browser zip/save feedback [mem-5219](/mem/yaks/52/mem-5219.md), world server [mem-a1f7](/mem/yaks/a1/mem-a1f7.md). Main 9098f50.
 
 #### 2026-11-02T08:31:34Z
 

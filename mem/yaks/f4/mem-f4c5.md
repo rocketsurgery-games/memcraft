@@ -94,16 +94,16 @@ picked up
 
 *herd*
 
-Joel's answers recorded (01:24Z). Filed: mem-6ad1 levers/buttons, mem-15e6 paintings+item frames, mem-e242 mobs as boxes (p4), mem-834e container item moves (p4), mem-622a other toggles (p4 tracking), mem-5543 simulation ideas (p5). mem-5d8c narrowed to view-only.
+Joel's answers recorded (01:24Z). Filed: [mem-6ad1](/mem/yaks/6a/mem-6ad1.md) levers/buttons, [mem-15e6](/mem/yaks/15/mem-15e6.md) paintings+item frames, [mem-e242](/mem/yaks/e2/mem-e242.md) mobs as boxes (p4), [mem-834e](/mem/yaks/83/mem-834e.md) container item moves (p4), [mem-622a](/mem/yaks/62/mem-622a.md) other toggles (p4 tracking), [mem-5543](/mem/yaks/55/mem-5543.md) simulation ideas (p5). [mem-5d8c](/mem/yaks/5d/mem-5d8c.md) narrowed to view-only.
 
 #### 2026-11-01T03:41:18Z
 
 *herd*
 
-Batch 3 workers started Sun Nov  1 03:41:18 UTC 2026: door-1 mem-1457 thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADr-PJIBxBArrcX3fBVIrK_YnmSnEPGN; paint-1 mem-15e6 thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADsAVJIBxBArrcX3fBVIrK_YnmSnEPGN; sign-1 mem-c910 thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADsEcpIBxBArrcX3fBVIrK_YnmSnEPGN.
+Batch 3 workers started Sun Nov  1 03:41:18 UTC 2026: door-1 [mem-1457](/mem/yaks/14/mem-1457.md) thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADr-PJIBxBArrcX3fBVIrK_YnmSnEPGN; paint-1 [mem-15e6](/mem/yaks/15/mem-15e6.md) thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADsAVJIBxBArrcX3fBVIrK_YnmSnEPGN; sign-1 [mem-c910](/mem/yaks/c9/mem-c910.md) thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADsEcpIBxBArrcX3fBVIrK_YnmSnEPGN.
 
 #### 2026-11-01T15:33:27Z
 
 *delta:herd*
 
-Respawned Sun Nov  1 15:33:27 UTC 2026 after wipe, base 48ed523: delta:door-2 mem-1457 thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADtvLZIBxBBCaHaBp8ZDPqDsZufUZIx8; delta:paint-2 mem-15e6 thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADtwqJIBxBBCaHaBp8ZDPqDsZufUZIx8. mem-c910 (signs) waits for door-2 to land so it reuses the interaction rule.
+Respawned Sun Nov  1 15:33:27 UTC 2026 after wipe, base 48ed523: delta:door-2 [mem-1457](/mem/yaks/14/mem-1457.md) thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADtvLZIBxBBCaHaBp8ZDPqDsZufUZIx8; delta:paint-2 [mem-15e6](/mem/yaks/15/mem-15e6.md) thread ksQQOn_lPggNQrKkBKNvXOzaN5LOADtwqJIBxBBCaHaBp8ZDPqDsZufUZIx8. [mem-c910](/mem/yaks/c9/mem-c910.md) (signs) waits for door-2 to land so it reuses the interaction rule.

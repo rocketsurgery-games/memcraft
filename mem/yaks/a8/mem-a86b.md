@@ -21,14 +21,14 @@ Round-trip test on the sample world: load, change blocks in a few columns, save,
 
 *delta:herd · kind: claim*
 
-Claim (delta:herd) for worker `delta:writer-1`. Format decided by Joel on mem-f5cf: write back into the PE 0.16 LevelDB world.
+Claim (delta:herd) for worker `delta:writer-1`. Format decided by Joel on [mem-f5cf](/mem/yaks/f5/mem-f5cf.md): write back into the PE 0.16 LevelDB world.
 
 Scope:
 
 - In `mcpe-world`: encode a chunk (the inverse of the reader: terrain/blocks+data+light+heights+biomes record, block entities, entities as little-endian NBT) and write records into a LevelDB world dir with rusty-leveldb (already a dependency). API shape: open a world dir for writing (or copy-then-write), `put_chunk`, flush; keep `level.dat` untouched apart from what PE needs. Reading must stay exactly as it is.
 - Writing must work natively; on wasm it is enough that it compiles if rusty-leveldb's in-memory env makes it possible (the Pages download fallback comes later; record a `Decision:` on what you found).
 - An NBT writer in `crates/nbt` if missing (add tests).
-- Out of scope: viewer wiring and save UI (mem-5219), server, zip download.
+- Out of scope: viewer wiring and save UI ([mem-5219](/mem/yaks/52/mem-5219.md)), server, zip download.
 
 Judge: delta:herd re-runs the evidence on main.
 
@@ -52,7 +52,7 @@ Start: 2026-11-01T15:33:28Z (`date -u`), base 48ed523, checkout /home/user/memcr
 
 `yaks path mem-a86b`: /home/user/.local/share/yaks/farms/memcraft/.yaks/mem/yaks/mem-a86b.md
 
-Read claim note and parent mem-f5cf (Joel: write back into the PE LevelDB world is fine). `crates/nbt` already has `write`/`compound`; the writer need not add one (will confirm and add tests only if gaps).
+Read claim note and parent [mem-f5cf](/mem/yaks/f5/mem-f5cf.md) (Joel: write back into the PE LevelDB world is fine). `crates/nbt` already has `write`/`compound`; the writer need not add one (will confirm and add tests only if gaps).
 
 #### 2026-11-01T15:41:38Z
 
@@ -66,7 +66,7 @@ Progress (2026-11-01 ~16:15Z): implemented in `crates/mcpe-world`: `WorldWriter`
 
 Decision: records are written back in each column's own layout (`LegacyTerrain` 0x30 stays 0x30; v0 sub-chunks stay 0x2f + 0x2d). Rejected: converting everything to LegacyTerrain (needs light we do not have for the 202 sub-chunk columns) or everything to sub-chunks (PE 0.16 reads 0x30). Needed new `Column` fields to make re-encoding exact: `heights` (u8 per x,z), `grass_colors` (RGB half of the legacy biome word); decoders fill them, nothing else about reading changed.
 
-Decision: `WorldWriter` works on an in-memory copy of the world's files and `finish()` returns `SavedWorld { level_dat, db_files }`; `write_dir` stages `db.new`, renames `db` -> `db.old`, `db.new` -> `db`, then removes `db.old`; `level.dat` is written byte-identical. Rejected: writing LevelDB straight into the live dir (rusty-leveldb's disk env needs the `fs` feature, and a crash mid-save would corrupt the only copy; also impossible in wasm) and a zip writer (out of scope, and `SavedWorld` hands bytes to any zip writer). Backups for in-place saves are the viewer's job (mem-5219).
+Decision: `WorldWriter` works on an in-memory copy of the world's files and `finish()` returns `SavedWorld { level_dat, db_files }`; `write_dir` stages `db.new`, renames `db` -> `db.old`, `db.new` -> `db`, then removes `db.old`; `level.dat` is written byte-identical. Rejected: writing LevelDB straight into the live dir (rusty-leveldb's disk env needs the `fs` feature, and a crash mid-save would corrupt the only copy; also impossible in wasm) and a zip writer (out of scope, and `SavedWorld` hands bytes to any zip writer). Backups for in-place saves are the viewer's job ([mem-5219](/mem/yaks/52/mem-5219.md)).
 
 Decision: all-air sections above the highest block are overwritten with air only if the DB already has the key, otherwise left absent. Found in the sample: PE keeps an all-air section 5 in some columns and not others (history, not content), so a content-only rule cannot reproduce 64 records. Rejected: always delete (changes unedited bytes), always write up to a fixed count (adds records PE never wrote), storing a section count on `Column`.
 
@@ -101,7 +101,7 @@ moved: shaving -> shorn
 
 *delta:herd · kind: landed · commit: 00c5b18084d24430fdf5db77838db7e1b52adcde · source: 2c7ab1ebc604e042f4a6537b19ebfeb84307f896 · branch: main*
 
-landed: 00c5b18 mem-a86b: world writer saves edited columns as PE world records
+landed: 00c5b18 [mem-a86b](/mem/yaks/a8/mem-a86b.md): world writer saves edited columns as PE world records
 
 #### 2026-11-01T16:25:13Z
 

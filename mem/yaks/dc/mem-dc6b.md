@@ -11,7 +11,7 @@ depends_on:
 - mem-a86b
 ---
 
-Per Joel (mem-f5cf answer 4): the native viewer takes an optional world directory argument (embedded sample world stays the default) and can save edits back in place via mcpe-world's WorldWriter, keeping a backup copy of the previous db/ first. Save trigger can be a key until the menu's Save hook (mem-d6f2) exists; mem-5219 then wires the menu. Track which columns changed in WorldMap. Evidence: edit, save, restart with the dir, edit is visible; backup dir exists; mcpe2java converts the saved world.
+Per Joel ([mem-f5cf](/mem/yaks/f5/mem-f5cf.md) answer 4): the native viewer takes an optional world directory argument (embedded sample world stays the default) and can save edits back in place via mcpe-world's WorldWriter, keeping a backup copy of the previous db/ first. Save trigger can be a key until the menu's Save hook ([mem-d6f2](/mem/yaks/d6/mem-d6f2.md)) exists; [mem-5219](/mem/yaks/52/mem-5219.md) then wires the menu. Track which columns changed in WorldMap. Evidence: edit, save, restart with the dir, edit is visible; backup dir exists; mcpe2java converts the saved world.
 
 #### 2026-11-01T16:25:34Z
 
@@ -22,8 +22,8 @@ Claim (delta:herd) for worker `delta:native-1`.
 Scope:
 
 - Native only (`cfg(not(target_arch = "wasm32"))`): optional world-dir CLI argument; without it the embedded sample world loads as today. Find how the world is loaded now (`build.rs` embeds it; `world.rs`/`main.rs` read it) and keep one code path for "a set of world files", whichever source.
-- `WorldMap` records which columns were edited (`set_block` marks them). A `save_world` function converts edited columns back to `mcpe_world::Column`s and writes via `WorldWriter` (API in `crates/mcpe-world/src/writer.rs`, landed in mem-a86b), first copying the existing `db/` to a timestamped backup sibling dir.
-- Trigger: a temporary key (e.g. Ctrl+S) logging "saved N columns to <dir>"; expose `save_world` as a plain function/event so the game menu (mem-d6f2, worker menu-1, in progress) and mem-5219 can call it. Saving the embedded world: log that there is no directory to save to.
+- `WorldMap` records which columns were edited (`set_block` marks them). A `save_world` function converts edited columns back to `mcpe_world::Column`s and writes via `WorldWriter` (API in `crates/mcpe-world/src/writer.rs`, landed in [mem-a86b](/mem/yaks/a8/mem-a86b.md)), first copying the existing `db/` to a timestamped backup sibling dir.
+- Trigger: a temporary key (e.g. Ctrl+S) logging "saved N columns to <dir>"; expose `save_world` as a plain function/event so the game menu ([mem-d6f2](/mem/yaks/d6/mem-d6f2.md), worker menu-1, in progress) and [mem-5219](/mem/yaks/52/mem-5219.md) can call it. Saving the embedded world: log that there is no directory to save to.
 - Recompute heights for edited columns (`Column::recompute_heights`). Lighting stays stale (known follow-up).
 - Out of scope: browser download, server, menu UI.
 
@@ -65,8 +65,8 @@ Checkpoint: wip commit cfa0c5a (viewer: optional world dir arg, WorldMap edited 
 
 Decision: wire native save to the menu's `SaveRequested` now (plus Ctrl+S sending the same message), rather than a bare key only.
 
-- The yak says a key is fine "until the menu's Save hook exists"; mem-d6f2 landed it, so the key is no longer the only trigger.
-- Native sets `SaveAvailable(true)` only when a world dir was given, so the button is greyed for the embedded world. mem-5219 keeps the browser half and any UI feedback (native only logs).
+- The yak says a key is fine "until the menu's Save hook exists"; [mem-d6f2](/mem/yaks/d6/mem-d6f2.md) landed it, so the key is no longer the only trigger.
+- Native sets `SaveAvailable(true)` only when a world dir was given, so the button is greyed for the embedded world. [mem-5219](/mem/yaks/52/mem-5219.md) keeps the browser half and any UI feedback (native only logs).
 - Rejected: Ctrl+S only (leaves the menu button dead natively); a separate event type (would duplicate `SaveRequested`).
 
 Decision: the backup is `<world dir>/db.backup-YYYYMMDD-HHMMSS[-n]` (UTC), inside the world dir, beside `db/`.
@@ -101,7 +101,7 @@ Not done / known gaps:
 - No GUI run of the native window (no display): the dir argument and Save-in-the-window path are covered by tests, not seen.
 - Lighting stays stale in edited columns; the saved world is untested in real PE.
 - The saved `db/` has no `LOCK` file (the old one did; it stays in the backup). LevelDB recreates it.
-- Backups are never pruned. Save feedback is log-only: UI toast and the browser half belong to mem-5219.
+- Backups are never pruned. Save feedback is log-only: UI toast and the browser half belong to [mem-5219](/mem/yaks/52/mem-5219.md).
 - `MEMCRAFT_WORLD` still picks the embedded world at build time, unchanged.
 
 #### 2026-11-02T00:11:17Z

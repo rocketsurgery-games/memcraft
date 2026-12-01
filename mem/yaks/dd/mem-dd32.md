@@ -35,9 +35,9 @@ Off to a great start! Native and web builds work beautifully out of the box.
 
 *delta:Start investigation for yak mem-0908*
 
-Done: decided to build and shipped the first cut, mem-0174 (Bevy 0.19 fly-through, native and web). Landed on origin/main as `499b3d1`.
+Done: decided to build and shipped the first cut, [mem-0174](/mem/yaks/01/mem-0174.md) (Bevy 0.19 fly-through, native and web). Landed on origin/main as `499b3d1`.
 
-Follow-ups now live as their own top-level yaks: mem-7aba (textures), mem-99d0 (left-button mouse lock), mem-f13a (walk mode), mem-f434 (Pages hosting).
+Follow-ups now live as their own top-level yaks: [mem-7aba](/mem/yaks/7a/mem-7aba.md) (textures), [mem-99d0](/mem/yaks/99/mem-99d0.md) (left-button mouse lock), [mem-f13a](/mem/yaks/f1/mem-f13a.md) (walk mode), [mem-f434](/mem/yaks/f4/mem-f434.md) (Pages hosting).
 
 #### 2026-10-29T12:08:48Z
 

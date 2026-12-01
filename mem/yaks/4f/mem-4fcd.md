@@ -78,13 +78,13 @@ picked up
 
 *herd*
 
-Answers recorded (herd): hotbar stays on 1-9, no scroll-wheel selection (touchpads); left break / right place / middle pick-block; Bevy UI only; creative rules as proposed; orientation stays in mem-b3b2. Unblocks mem-d0e5 picker and mem-d6f2 menu.
+Answers recorded (herd): hotbar stays on 1-9, no scroll-wheel selection (touchpads); left break / right place / middle pick-block; Bevy UI only; creative rules as proposed; orientation stays in [mem-b3b2](/mem/yaks/b3/mem-b3b2.md). Unblocks [mem-d0e5](/mem/yaks/d0/mem-d0e5.md) picker and [mem-d6f2](/mem/yaks/d6/mem-d6f2.md) menu.
 
 #### 2026-11-02T04:24:52Z
 
 *herd-memcraft*
 
-All children shorn (56d9, 6934, 8d69, b3b2, d0e5, f4f7); basic placement and removal is complete on main da60fd3. Follow-ups noted on mem-b3b2.
+All children shorn (56d9, 6934, 8d69, b3b2, d0e5, f4f7); basic placement and removal is complete on main da60fd3. Follow-ups noted on [mem-b3b2](/mem/yaks/b3/mem-b3b2.md).
 
 #### 2026-11-02T04:24:52Z
 

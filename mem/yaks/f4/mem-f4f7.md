@@ -95,7 +95,7 @@ checkpoint
 
 *herd · kind: landed · commit: cdfc2d25190cd17ddac175a3eb7d3ba5c14ab468 · source: 53f8c84e60638178b30aa425ea0edcb567e9a376 · branch: main*
 
-landed: cdfc2d2 mem-f4f7: hotbar UI plugin with icons, number-key selection and block name
+landed: cdfc2d2 [mem-f4f7](/mem/yaks/f4/mem-f4f7.md): hotbar UI plugin with icons, number-key selection and block name
 
 ![herd-verify-slot4](mem-f4f7/herd-verify-slot4.png)
 
