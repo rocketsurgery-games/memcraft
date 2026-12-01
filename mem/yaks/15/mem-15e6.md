@@ -5,7 +5,6 @@ status: shorn
 type: feature
 priority: 3
 created: '2026-11-01T03:38:52Z'
-updated: '2026-11-02T01:14:24Z'
 parent: mem-f4c5
 ---
 

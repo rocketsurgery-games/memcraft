@@ -5,7 +5,6 @@ status: shaving
 type: feature
 priority: 3
 created: '2026-10-31T23:23:03Z'
-updated: '2026-11-01T15:33:27Z'
 ---
 
 Some starting points (I'm sure we need more than this):

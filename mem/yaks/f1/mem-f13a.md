@@ -5,7 +5,6 @@ status: shorn
 type: feature
 priority: 3
 created: '2026-10-29T12:01:49Z'
-updated: '2026-10-29T18:42:04Z'
 ---
 
 This is a decent sized chunk of work, and the first crack at collision detection. So let's take the time to build it carefully, using existing bevy crates where helpful. Consider carefully whether it's worth doing "real" physics, or hacking something together the way the original MC did.

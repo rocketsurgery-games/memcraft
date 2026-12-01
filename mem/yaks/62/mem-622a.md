@@ -5,7 +5,6 @@ status: hairy
 type: feature
 priority: 4
 created: '2026-11-01T03:38:53Z'
-updated: '2026-11-01T03:38:53Z'
 parent: mem-f4c5
 ---
 

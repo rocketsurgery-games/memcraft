@@ -5,7 +5,6 @@ status: shorn
 type: task
 priority: 2
 created: '2026-10-29T11:59:27Z'
-updated: '2026-10-29T18:33:55Z'
 ---
 
 And make sure they get rendered. Let's find something as close as we can to the originals, while still being freely distributable.

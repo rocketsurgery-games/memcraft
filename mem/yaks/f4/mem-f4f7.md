@@ -5,7 +5,6 @@ status: shorn
 type: task
 priority: 3
 created: '2026-11-01T01:16:13Z'
-updated: '2026-11-01T02:59:07Z'
 parent: mem-4fcd
 depends_on:
 - mem-56d9
