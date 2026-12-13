@@ -74,7 +74,7 @@ impl Hit {
 
 /// What the player is looking at, as of the last frame.
 #[derive(Resource, Default)]
-struct Target(Option<Hit>);
+pub struct Target(pub Option<Hit>);
 
 /// Marks the crosshair, shown while the pointer is locked.
 #[derive(Component)]
