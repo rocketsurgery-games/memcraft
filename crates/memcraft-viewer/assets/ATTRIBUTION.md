@@ -37,4 +37,14 @@ The atlas and the tiles in it are therefore an adaptation of Pixel Perfection an
 are shared under the same CC BY-SA 4.0 licence. The viewer's source code is not
 part of that adaptation and keeps the licence of the rest of this repository.
 
-No texture from Mojang's Minecraft is included.
+No texture from Mojang's Minecraft is included in the viewer.
+
+## Player skins (`skins/`)
+
+`print-export` (the 3D-print exporter) uses two of Minecraft's default player
+skins for the characters it places. They are Mojang's textures, kept here for
+a personal print and not covered by the licences above:
+
+- `steve.png`: Steve, from `textures.minecraft.net/texture/31f477eb1a7beee631c2ca64d06f8f68fa93a3386d04452ab27f43acdf1b60cb`.
+- `mem.png`: Alex (classic 4-pixel arms), `Alex_(classic_texture)_JE2.png` from
+  the Minecraft Wiki (<https://minecraft.wiki/>).

@@ -71,7 +71,7 @@ fn tile_uv(tile: Tile, height: f32) -> [f32; 4] {
 /// Where a point of face `face` (an index into [`FACES`]) of a block, in
 /// sixteenths of the block, falls on a tile pasted on the face with its top
 /// up (sides) or north (top and bottom): `(u, v)` in sixteenths of the tile.
-fn face_uv(face: usize, p: [u8; 3]) -> (u8, u8) {
+pub fn face_uv(face: usize, p: [u8; 3]) -> (u8, u8) {
     match face {
         0 => (16 - p[2], 16 - p[1]),
         1 => (p[2], 16 - p[1]),

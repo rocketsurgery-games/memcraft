@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../../.."
 
 # getrandom needs to be told to use the browser's crypto API.
 RUSTFLAGS='--cfg getrandom_backend="wasm_js"' \
-  cargo build --profile wasm-release -p memcraft-viewer --target wasm32-unknown-unknown
+  cargo build --profile wasm-release -p memcraft-viewer --bin memcraft-viewer --target wasm32-unknown-unknown
 
 out=crates/memcraft-viewer/web/dist
 rm -rf "$out"

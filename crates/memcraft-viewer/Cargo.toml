@@ -4,11 +4,15 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 description = "Fly through an old Pocket Edition world, natively or in the browser"
+# `print-export` is the other binary (a box of the world for 3D printing).
+default-run = "memcraft-viewer"
 
 [dependencies]
 mcpe-world.workspace = true
 # The browser's world download is a zip (same minimal build as mcpe2java's).
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# `print-export` writes its texture atlas as a PNG.
+png = "0.18"
 # 0.19 is the newest Bevy that builds on Rust 1.95 (0.20 needs 1.97.1).
 # Only what an unlit vertex-coloured fly-through needs, to keep the wasm small.
 bevy = { version = "0.19.1", default-features = false, features = [

@@ -1,0 +1,1258 @@
+//! Exports a box of the world as one sealed, textured solid for full-colour 3D
+//! printing: `model.obj`, `model.mtl` and `atlas.png`, zipped together, in
+//! millimetres.
+//!
+//! ```sh
+//! S=crates/memcraft-viewer/assets/skins
+//! cargo run --release -p memcraft-viewer --bin print-export -- --mm-per-block 8 \
+//!     --figure $S/steve.png@64,95,103 --figure $S/mem.png@65,95,103,s,legs=8 \
+//!     --split-y 94 59,69,94 70,105,105 out/treehouse.zip
+//! blender -b --python scripts/print_check.py -- out/treehouse-upper.zip
+//! ```
+//!
+//! The corners are inclusive block coordinates (F3 in the viewer shows them).
+//! Options: `--world DIR` (default: the sample world), `--mm-per-block 10`,
+//! `--scale 16` (atlas pixels per texel), `--gain 1.0` (brightens the colours),
+//! `--figure` (a player built from a 64x64 classic skin, standing in a block),
+//! `--split-y` (two pieces joined by a peg). See [`USAGE`].
+//!
+//! Characters are boxes on the same texel grid, with the skin's outer layer
+//! painted onto the body (no floating shell); shorter ones get shorter legs
+//! rather than a smaller scale, so their limbs stay printable.
+//!
+//! How it works: the box is filled into a grid with one cell per texel (a
+//! sixteenth of a block), using the same block shapes as the viewer. Plants,
+//! torches and other crossed sprites are left out; leaves, glass and water are
+//! solid. The grid is then made printable:
+//!
+//! - wherever cells touch only along an edge or at a corner (which would give
+//!   a mesh that is not a proper surface there), the gap is filled in;
+//! - enclosed air pockets (caves) are filled, since they could not be printed
+//!   hollow anyway;
+//! - only the largest connected piece is kept, so nothing floats.
+//!
+//! Each exposed cell face becomes one quad over shared vertices, so the mesh
+//! is closed by construction. Its texture is the texel of the block's face
+//! texture it shows, on an atlas holding each used texture once, enlarged with
+//! nearest-neighbour and made fully opaque. Biome tints are already baked into
+//! the viewer's atlas; no lighting is.
+
+#[allow(dead_code)]
+#[path = "../blocks.rs"]
+mod blocks;
+#[allow(dead_code)]
+#[path = "../mesh.rs"]
+mod mesh;
+
+use std::collections::{HashMap, VecDeque};
+use std::fmt::Write as _;
+use std::io::{Cursor, Write as _};
+use std::path::PathBuf;
+
+use blocks::{atlas, look, model, Box16, Shape, Tile, FULL_BLOCK};
+use mcpe_world::World;
+use mesh::{face_uv, FACES};
+
+/// Cells per block edge: one per texel.
+const N: i32 = 16;
+
+/// JLC3DP's minimum wall for full-colour parts around 100 mm.
+const MIN_WALL_MM: f32 = 2.0;
+
+struct Options {
+    world: PathBuf,
+    lo: [i32; 3],
+    hi: [i32; 3],
+    out: PathBuf,
+    mm_per_block: f32,
+    scale: usize,
+    gain: f32,
+    figures: Vec<Figure>,
+    split: Option<i32>,
+}
+
+const USAGE: &str = "usage: print-export [--world DIR] [--mm-per-block 10] [--scale 16] [--gain 1.0]
+                    [--figure SKIN.png@X,Y,Z[,FACING][,legs=N]]... [--split-y Y]
+                    X0,Y0,Z0 X1,Y1,Z1 OUT.zip
+  --figure: a player standing in block X,Y,Z (feet on its floor), FACING one of
+            s (+z, default), w (-x), n (-z), e (+x); legs=8 for a shorter one
+  --split-y: cut into two pieces, blocks below Y and from Y up, joined by a peg
+            in the middle of the cut; writes OUT-lower.zip and OUT-upper.zip";
+
+/// Reads `SKIN.png@X,Y,Z[,FACING][,legs=N]`.
+fn parse_figure(s: &str) -> Result<Figure, String> {
+    let (skin, rest) = s.split_once('@').ok_or(format!("--figure {s}: expected SKIN.png@X,Y,Z"))?;
+    let fields: Vec<&str> = rest.split(',').map(str::trim).collect();
+    if fields.len() < 3 {
+        return Err(format!("--figure {s}: expected X,Y,Z after @"));
+    }
+    let mut block = [0; 3];
+    for (b, f) in block.iter_mut().zip(&fields) {
+        *b = f.parse().map_err(|e| format!("--figure {s}: {f}: {e}"))?;
+    }
+    let (mut turns, mut legs) = (0, 12);
+    for f in &fields[3..] {
+        match *f {
+            "s" => turns = 0,
+            "w" => turns = 1,
+            "n" => turns = 2,
+            "e" => turns = 3,
+            _ => match f.strip_prefix("legs=") {
+                Some(n) => legs = n.parse().ok().filter(|n| (1..=12).contains(n)).ok_or(format!("--figure {s}: legs must be 1..=12"))?,
+                None => return Err(format!("--figure {s}: unknown {f:?}")),
+            },
+        }
+    }
+    let skin = Skin::load(std::path::Path::new(skin))?;
+    Ok(Figure { skin, block, centre: [8, 8], turns, legs })
+}
+
+fn parse_args() -> Result<Options, String> {
+    let mut world = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../worlds/My World"));
+    let (mut mm_per_block, mut scale, mut gain) = (10.0, 16, 1.0);
+    let (mut figures, mut split) = (Vec::new(), None);
+    let mut rest = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        let mut value = || args.next().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--world" => world = value()?.into(),
+            "--mm-per-block" => mm_per_block = value()?.parse().map_err(|e| format!("--mm-per-block: {e}"))?,
+            "--scale" => scale = value()?.parse().map_err(|e| format!("--scale: {e}"))?,
+            "--gain" => gain = value()?.parse().map_err(|e| format!("--gain: {e}"))?,
+            "--figure" => figures.push(parse_figure(&value()?)?),
+            "--split-y" => split = Some(value()?.parse().map_err(|e| format!("--split-y: {e}"))?),
+            _ => rest.push(a),
+        }
+    }
+    let [a, b, out] = <[String; 3]>::try_from(rest).map_err(|_| USAGE.to_string())?;
+    let corner = |s: &str| -> Result<[i32; 3], String> {
+        let v: Vec<i32> = s.split(',').map(|t| t.trim().parse()).collect::<Result<_, _>>().map_err(|e| format!("{s}: {e}"))?;
+        <[i32; 3]>::try_from(v).map_err(|_| format!("{s}: expected X,Y,Z"))
+    };
+    let (a, b) = (corner(&a)?, corner(&b)?);
+    let lo = [0, 1, 2].map(|i| a[i].min(b[i]));
+    let hi = [0, 1, 2].map(|i| a[i].max(b[i]));
+    if let Some(y) = split
+        && !(lo[1] < y && y <= hi[1])
+    {
+        return Err(format!("--split-y {y} must be above the box's bottom ({}) and at most its top ({})", lo[1], hi[1]));
+    }
+    Ok(Options { world, lo, hi, out: out.into(), mm_per_block, scale, gain, figures, split })
+}
+
+fn main() {
+    let opts = parse_args().unwrap_or_else(|e| {
+        eprintln!("{e}\n{USAGE}");
+        std::process::exit(2);
+    });
+    let world = World::open_dir(&opts.world).unwrap_or_else(|e| {
+        eprintln!("error: opening {}: {e}", opts.world.display());
+        std::process::exit(1);
+    });
+    let report = export(&world, &opts).unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    });
+    print!("{report}");
+}
+
+/// What a cell is made of; a cell stores its index in [`Materials`] plus one.
+#[derive(Clone, Copy, Debug)]
+enum Mat {
+    /// A block of the world, `(id, data)`.
+    Block(u8, u8),
+    /// A body part of a character, an index into [`Figures::parts`].
+    Part(usize),
+}
+
+#[derive(Default)]
+struct Materials {
+    list: Vec<Mat>,
+    index: HashMap<(u8, u8), u16>,
+}
+
+impl Materials {
+    fn block(&mut self, block: (u8, u8)) -> u16 {
+        *self.index.entry(block).or_insert_with(|| {
+            self.list.push(Mat::Block(block.0, block.1));
+            self.list.len() as u16
+        })
+    }
+
+    fn part(&mut self, part: usize) -> u16 {
+        self.list.push(Mat::Part(part));
+        self.list.len() as u16
+    }
+}
+
+/// Cells of the box with one empty cell of padding on every side; `0` is
+/// empty, anything else a material. `rows` limits which rows may be filled
+/// in (a piece of a split model may not grow past its cut).
+#[derive(Clone)]
+struct Grid {
+    size: [i32; 3],
+    cells: Vec<u16>,
+    rows: std::ops::Range<i32>,
+}
+
+impl Grid {
+    fn new(inner: [i32; 3]) -> Self {
+        let size = inner.map(|n| n + 2);
+        Grid { size, cells: vec![0; (size[0] * size[1] * size[2]) as usize], rows: 1..size[1] - 1 }
+    }
+
+    fn index(&self, [x, y, z]: [i32; 3]) -> usize {
+        ((y * self.size[2] + z) * self.size[0] + x) as usize
+    }
+
+    fn contains(&self, p: [i32; 3]) -> bool {
+        (0..3).all(|a| (0..self.size[a]).contains(&p[a]))
+    }
+
+    /// Inside the box proper, not the padding.
+    fn fillable(&self, p: [i32; 3]) -> bool {
+        (0..3).all(|a| (1..self.size[a] - 1).contains(&p[a])) && self.rows.contains(&p[1])
+    }
+
+    fn get(&self, p: [i32; 3]) -> u16 {
+        if self.contains(p) { self.cells[self.index(p)] } else { 0 }
+    }
+
+    fn set(&mut self, p: [i32; 3], m: u16) {
+        let i = self.index(p);
+        self.cells[i] = m;
+    }
+
+    fn points(&self) -> impl Iterator<Item = [i32; 3]> + use<> {
+        let [sx, sy, sz] = self.size;
+        (0..sy).flat_map(move |y| (0..sz).flat_map(move |z| (0..sx).map(move |x| [x, y, z])))
+    }
+}
+
+const NEIGHBOURS: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+fn add(p: [i32; 3], d: [i32; 3]) -> [i32; 3] {
+    [p[0] + d[0], p[1] + d[1], p[2] + d[2]]
+}
+
+/// The boxes a block fills, in sixteenths, for printing: what the viewer
+/// draws, minus the flat crossed sprites. Fences are thickened so no post or
+/// rail is thinner than `min_px` sixteenths (see [`thicken`]).
+fn print_boxes(world: &World, [x, y, z]: [i32; 3], min_px: u8) -> Vec<Box16> {
+    let (id, data) = world.block(x, y, z);
+    match look(id, data).shape {
+        Shape::Air | Shape::Cross => vec![],
+        Shape::Cube | Shape::Translucent => vec![FULL_BLOCK],
+        Shape::Partial(h) => vec![[0, 0, 0, 16, ((h * 16.0).round() as u8).clamp(1, 16), 16]],
+        Shape::Boxes => {
+            let boxes = model(id, data, &|dx, dy, dz| world.block(x + dx, y + dy, z + dz)).visual;
+            if matches!(id, 85 | 113 | 188..=192) { boxes.iter().map(|&b| thicken(b, min_px)).collect() } else { boxes.to_vec() }
+        }
+    }
+}
+
+/// `b` grown about its centre to at least `min` sixteenths on every axis it
+/// does not already span the block on, staying inside the block. Fence rails
+/// (2x3 px) and posts (4 px) would otherwise print thinner than the shop's
+/// minimum wall.
+fn thicken(mut b: Box16, min: u8) -> Box16 {
+    let min = min.min(16);
+    for a in 0..3 {
+        let (lo, hi) = (b[a], b[a + 3]);
+        if hi - lo >= min {
+            continue;
+        }
+        let grow = min - (hi - lo);
+        let lo = lo.saturating_sub(grow / 2).min(16 - min);
+        (b[a], b[a + 3]) = (lo, lo + min);
+    }
+    b
+}
+
+/// Fills the grid from the world: the cell for block offset `b` and
+/// sixteenth `s` is `1 + b * N + s` on each axis.
+fn fill(world: &World, lo: [i32; 3], hi: [i32; 3], min_px: u8, materials: &mut Materials) -> Grid {
+    let blocks = [0, 1, 2].map(|a| hi[a] - lo[a] + 1);
+    let mut grid = Grid::new(blocks.map(|n| n * N));
+    for by in 0..blocks[1] {
+        for bz in 0..blocks[2] {
+            for bx in 0..blocks[0] {
+                let pos = [lo[0] + bx, lo[1] + by, lo[2] + bz];
+                let boxes = print_boxes(world, pos, min_px);
+                if boxes.is_empty() {
+                    continue;
+                }
+                let m = materials.block(world.block(pos[0], pos[1], pos[2]));
+                for b in boxes {
+                    let top = b[4].min(16);
+                    for y in b[1]..top {
+                        for z in b[2]..b[5] {
+                            for x in b[0]..b[3] {
+                                let p = [1 + bx * N + x as i32, 1 + by * N + y as i32, 1 + bz * N + z as i32];
+                                grid.set(p, m);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    grid
+}
+
+/// Whether the cells of a 2x2x2 window, given as a bit mask of the filled
+/// ones (bit `x + 2y + 4z`), meet the way a proper surface needs: the filled
+/// cells connected through shared faces, and the empty ones too. Otherwise two
+/// pieces touch only along an edge or at a corner, or an empty pocket does.
+fn well_composed(mask: u8) -> bool {
+    let connected = |set: u8| -> bool {
+        if set == 0 {
+            return true;
+        }
+        let start = set.trailing_zeros() as u8;
+        let (mut seen, mut todo) = (1u8 << start, vec![start]);
+        while let Some(c) = todo.pop() {
+            for bit in [1, 2, 4] {
+                let n = c ^ bit;
+                if set & (1 << n) != 0 && seen & (1 << n) == 0 {
+                    seen |= 1 << n;
+                    todo.push(n);
+                }
+            }
+        }
+        seen == set
+    };
+    connected(mask) && connected(!mask)
+}
+
+/// Fills every window that is not [`well_composed`] until all are, and
+/// returns how many cells that added.
+fn seal(grid: &mut Grid) -> usize {
+    let ok: [bool; 256] = std::array::from_fn(|m| well_composed(m as u8));
+    let corners: [[i32; 3]; 8] = std::array::from_fn(|i| [(i & 1) as i32, (i >> 1 & 1) as i32, (i >> 2 & 1) as i32]);
+    let mut added = 0;
+    loop {
+        let mut changed = 0;
+        let [sx, sy, sz] = grid.size;
+        for y in 0..sy - 1 {
+            for z in 0..sz - 1 {
+                for x in 0..sx - 1 {
+                    let cells = corners.map(|c| grid.get(add([x, y, z], c)));
+                    let mask = cells.iter().enumerate().fold(0u8, |m, (i, &c)| if c != 0 { m | 1 << i } else { m });
+                    if ok[mask as usize] {
+                        continue;
+                    }
+                    let m = cells[mask.trailing_zeros() as usize];
+                    for (c, cell) in corners.iter().zip(cells) {
+                        let p = add([x, y, z], *c);
+                        if cell == 0 && grid.fillable(p) {
+                            grid.set(p, m);
+                            changed += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if changed == 0 {
+            return added;
+        }
+        added += changed;
+    }
+}
+
+/// Marks with `true` the cells reachable from `start` through face-adjacent
+/// cells for which `pass` holds.
+fn flood(grid: &Grid, start: [i32; 3], pass: impl Fn(u16) -> bool) -> Vec<bool> {
+    let mut seen = vec![false; grid.cells.len()];
+    let mut todo = VecDeque::from([start]);
+    seen[grid.index(start)] = true;
+    while let Some(p) = todo.pop_front() {
+        for d in NEIGHBOURS {
+            let n = add(p, d);
+            if grid.contains(n) && !seen[grid.index(n)] && pass(grid.get(n)) {
+                seen[grid.index(n)] = true;
+                todo.push_back(n);
+            }
+        }
+    }
+    seen
+}
+
+/// Fills air the outside cannot reach (caves, sealed rooms) and returns how
+/// many cells that took. They are never seen, so their material is arbitrary.
+fn fill_pockets(grid: &mut Grid) -> usize {
+    let outside = flood(grid, [0, 0, 0], |c| c == 0);
+    let mut filled = 0;
+    for p in grid.points() {
+        let i = grid.index(p);
+        if grid.cells[i] == 0 && !outside[i] {
+            grid.cells[i] = 1;
+            filled += 1;
+        }
+    }
+    filled
+}
+
+/// Keeps only the largest face-connected piece; returns the sizes of the
+/// pieces removed, in cells.
+fn keep_largest(grid: &mut Grid) -> Vec<usize> {
+    let mut piece = vec![0u32; grid.cells.len()];
+    let mut sizes = vec![0usize]; // piece 0: none
+    for p in grid.points() {
+        let i = grid.index(p);
+        if grid.cells[i] == 0 || piece[i] != 0 {
+            continue;
+        }
+        let id = sizes.len() as u32;
+        let (mut todo, mut size) = (vec![p], 0);
+        piece[i] = id;
+        while let Some(q) = todo.pop() {
+            size += 1;
+            for d in NEIGHBOURS {
+                let n = add(q, d);
+                if grid.get(n) != 0 && piece[grid.index(n)] == 0 {
+                    piece[grid.index(n)] = id;
+                    todo.push(n);
+                }
+            }
+        }
+        sizes.push(size);
+    }
+    let Some(largest) = (1..sizes.len()).max_by_key(|&i| sizes[i]) else {
+        return vec![];
+    };
+    for (c, &id) in grid.cells.iter_mut().zip(&piece) {
+        if id != 0 && id as usize != largest {
+            *c = 0;
+        }
+    }
+    let mut removed: Vec<usize> = (1..sizes.len()).filter(|&i| i != largest).map(|i| sizes[i]).collect();
+    removed.sort_unstable_by(|a, b| b.cmp(a));
+    removed
+}
+
+/// What a face shows, as a 16x16 patch of texels on the print atlas.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Paint {
+    /// An atlas tile multiplied by a colour (white for textured blocks, the
+    /// block's colour on the white tile for the rest).
+    Tile(Tile, [u8; 3]),
+    /// The whole 64x64 skin of figure `n`, as a 4x4 group of patches.
+    Skin(usize),
+}
+
+fn paint(block: (u8, u8), face: usize) -> Paint {
+    let l = look(block.0, block.1);
+    Paint::Tile(l.tiles[face], l.color.map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8))
+}
+
+// Characters.
+
+/// A Minecraft player skin, 64x64 RGBA, with the outer layer (hat, jacket,
+/// sleeves, trousers) already painted over the body wherever it is opaque.
+struct Skin(Vec<[u8; 4]>);
+
+impl Skin {
+    fn load(path: &std::path::Path) -> Result<Skin, String> {
+        let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA);
+        let mut reader = decoder.read_info().map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut buf = vec![0; reader.output_buffer_size().ok_or("skin too large")?];
+        let info = reader.next_frame(&mut buf).map_err(|e| format!("{}: {e}", path.display()))?;
+        if (info.width, info.height) != (64, 64) {
+            return Err(format!("{}: a skin must be 64x64, not {}x{}", path.display(), info.width, info.height));
+        }
+        let channels = info.color_type.samples();
+        let px: Vec<[u8; 4]> = buf[..info.buffer_size()]
+            .chunks(channels)
+            .map(|p| match channels {
+                4 => [p[0], p[1], p[2], p[3]],
+                2 => [p[0], p[0], p[0], p[1]],
+                _ => unreachable!("ALPHA adds an alpha channel"),
+            })
+            .collect();
+        let mut skin = Skin(px);
+        skin.flatten_overlay();
+        Ok(skin)
+    }
+
+    fn at(&self, x: usize, y: usize) -> [u8; 4] {
+        self.0[y * 64 + x]
+    }
+
+    /// Paints each opaque texel of the outer layer onto the matching texel
+    /// of the body, so the print needs no second, floating shell.
+    fn flatten_overlay(&mut self) {
+        // (body origin, overlay origin, size of the unfolded box region).
+        const LAYERS: [([usize; 2], [usize; 2], [usize; 2]); 6] = [
+            ([0, 0], [32, 0], [32, 16]),   // head -> hat
+            ([16, 16], [16, 32], [24, 16]), // body -> jacket
+            ([40, 16], [40, 32], [16, 16]), // right arm -> sleeve
+            ([32, 48], [48, 48], [16, 16]), // left arm -> sleeve
+            ([0, 16], [0, 32], [16, 16]),   // right leg -> trouser
+            ([16, 48], [0, 48], [16, 16]),  // left leg -> trouser
+        ];
+        for (body, over, [w, h]) in LAYERS {
+            for y in 0..h {
+                for x in 0..w {
+                    let o = self.at(over[0] + x, over[1] + y);
+                    if o[3] >= 128 {
+                        self.0[(body[1] + y) * 64 + body[0] + x] = [o[0], o[1], o[2], 255];
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Faces of a skin box in [`FACES`] order (+x, -x, +y, -y, +z, -z), for a
+/// figure facing +z: +x is its left side, -x its right.
+///
+/// A box `w` wide, `h` tall, `d` deep is unfolded at `(u, v)` as: top at
+/// `(u+d, v)`, bottom at `(u+d+w, v)`, each `w x d`; then a row of `h` with
+/// right side `(u, v+d)`, front `(u+d, v+d)`, left side `(u+d+w, v+d)`, back
+/// `(u+2d+w, v+d)`.
+fn skin_faces([u, v]: [usize; 2], [w, h, d]: [usize; 3]) -> [[usize; 2]; 6] {
+    let _ = h;
+    [[u + d + w, v + d], [u, v + d], [u + d, v], [u + d + w, v], [u + d, v + d], [u + 2 * d + w, v + d]]
+}
+
+/// One box of a figure: where it sits in the figure's own cells (feet at
+/// `y = 0`, facing +z), and the skin region its faces come from.
+#[derive(Clone, Copy, Debug)]
+struct Part {
+    figure: usize,
+    /// `[x0, y0, z0, x1, y1, z1]`, in cells, in the figure's frame.
+    cells: [i32; 6],
+    /// The box's size in skin pixels, `[w, h, d]`.
+    skin_size: [usize; 3],
+    /// Top-left corner of each face's patch on the skin, by face.
+    faces: [[usize; 2]; 6],
+    /// Rows of the skin's side and front patches to sample per cell of
+    /// height (for shortened legs: fewer cells than skin pixels).
+    squash: (usize, usize),
+}
+
+/// A character to place: skin, where its feet are, and which way it faces.
+struct Figure {
+    skin: Skin,
+    /// The block the figure stands in (its feet at the block's floor).
+    block: [i32; 3],
+    /// Where in that block, in cells: the figure's centre on x and z.
+    centre: [i32; 2],
+    /// Quarter turns from facing +z (south), toward -x (west), as Minecraft yaw.
+    turns: usize,
+    /// Leg length in cells (12 for full size).
+    legs: i32,
+}
+
+/// The boxes of a classic (4 px arm) player in its own frame, feet at y = 0
+/// and centred on x = z = 0, facing +z.
+fn figure_parts(index: usize, legs: i32) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut add = |cells: [i32; 6], origin: [usize; 2], size: [usize; 3], squash: (usize, usize)| {
+        parts.push(Part { figure: index, cells, skin_size: size, faces: skin_faces(origin, size), squash });
+    };
+    let full = (12, 12);
+    let leg = (12, legs as usize);
+    let (hip, shoulder) = (legs, legs + 12);
+    // Legs: the figure's right leg is on -x.
+    add([-4, 0, -2, 0, hip, 2], [0, 16], [4, 12, 4], leg);
+    add([0, 0, -2, 4, hip, 2], [16, 48], [4, 12, 4], leg);
+    add([-4, hip, -2, 4, shoulder, 2], [16, 16], [8, 12, 4], full);
+    add([-8, hip, -2, -4, shoulder, 2], [40, 16], [4, 12, 4], full);
+    add([4, hip, -2, 8, shoulder, 2], [32, 48], [4, 12, 4], full);
+    add([-4, shoulder, -4, 4, shoulder + 8, 4], [0, 0], [8, 8, 8], (8, 8));
+    parts
+}
+
+/// Turns a point of a figure's frame `n` quarter turns about the vertical
+/// axis, from facing +z toward -x.
+fn turn_xz([x, z]: [i32; 2], n: usize) -> [i32; 2] {
+    match n % 4 {
+        0 => [x, z],
+        1 => [-z, x],
+        2 => [-x, -z],
+        _ => [z, -x],
+    }
+}
+
+/// The figure-frame face a world-axis face of a turned figure shows, in
+/// [`FACES`] order.
+fn figure_face(world_face: usize, turns: usize) -> usize {
+    if world_face == 2 || world_face == 3 {
+        return world_face;
+    }
+    // Horizontal faces in turning order: +z, -x, -z, +x.
+    const RING: [usize; 4] = [4, 1, 5, 0];
+    let i = RING.iter().position(|&f| f == world_face).unwrap();
+    RING[(i + 4 - turns % 4) % 4]
+}
+
+/// All placed figures' parts, so cells can refer to them by index.
+#[derive(Default)]
+struct Figures {
+    parts: Vec<Part>,
+    turns: Vec<usize>,
+    /// World-frame cell box of each part, in grid coordinates.
+    boxes: Vec<[i32; 6]>,
+}
+
+/// Puts the figures into the grid (over air only, so they never cut into
+/// blocks) and records their parts for texturing.
+fn place_figures(grid: &mut Grid, lo: [i32; 3], figures: &[Figure], materials: &mut Materials) -> Result<Figures, String> {
+    let mut out = Figures::default();
+    for (fi, f) in figures.iter().enumerate() {
+        // The figure's origin in grid cells.
+        let origin = [0, 1, 2].map(|a| 1 + (f.block[a] - lo[a]) * N) ;
+        let origin = [origin[0] + f.centre[0], origin[1], origin[2] + f.centre[1]];
+        for part in figure_parts(fi, f.legs) {
+            let c = part.cells;
+            let a = turn_xz([c[0], c[2]], f.turns);
+            let b = turn_xz([c[3], c[5]], f.turns);
+            let bx = [origin[0] + a[0].min(b[0]), origin[1] + c[1], origin[2] + a[1].min(b[1]), origin[0] + a[0].max(b[0]), origin[1] + c[4], origin[2] + a[1].max(b[1])];
+            if !grid.fillable([bx[0], bx[1], bx[2]]) || !grid.fillable([bx[3] - 1, bx[4] - 1, bx[5] - 1]) {
+                return Err(format!("figure {} at {:?} does not fit inside the box", fi + 1, f.block));
+            }
+            let m = materials.part(out.parts.len());
+            for y in bx[1]..bx[4] {
+                for z in bx[2]..bx[5] {
+                    for x in bx[0]..bx[3] {
+                        if grid.get([x, y, z]) == 0 {
+                            grid.set([x, y, z], m);
+                        }
+                    }
+                }
+            }
+            out.parts.push(part);
+            out.turns.push(f.turns);
+            out.boxes.push(bx);
+        }
+    }
+    Ok(out)
+}
+
+/// The skin texel a cell face of a figure part shows: `(x, y)` on the skin.
+fn part_texel(part: &Part, turns: usize, bx: [i32; 6], p: [i32; 3], world_face: usize) -> (usize, usize) {
+    let face = figure_face(world_face, turns);
+    // The cell in the part's own frame (before turning), from its min corner.
+    let w = [bx[3] - bx[0], bx[5] - bx[2]];
+    let rel = [p[0] - bx[0], p[2] - bx[2]];
+    // Undo the turn: map world-relative (x, z) back to figure-relative.
+    let [fx, fz] = match turns % 4 {
+        0 => [rel[0], rel[1]],
+        1 => [rel[1], w[0] - 1 - rel[0]],
+        2 => [w[0] - 1 - rel[0], w[1] - 1 - rel[1]],
+        _ => [w[1] - 1 - rel[1], rel[0]],
+    };
+    let height = part.cells[4] - part.cells[1];
+    let [sw, _, sd] = part.skin_size;
+    // Cells filled in next to a part when sealing take its material; they
+    // show the part's nearest texel.
+    let (fx, fz, fy) = (fx.clamp(0, sw as i32 - 1), fz.clamp(0, sd as i32 - 1), (p[1] - bx[1]).clamp(0, height - 1));
+    // Skin row for a cell row, counted from the top, squashed if shortened.
+    let row = |y: i32| -> usize {
+        let from_top = (height - 1 - y) as usize;
+        from_top * part.squash.0 / part.squash.1
+    };
+    let (fx, fz) = (fx as usize, fz as usize);
+    let [u, v] = part.faces[face];
+    match face {
+        // Front (+z): x runs from the figure's right (-x) to left.
+        4 => (u + fx, v + row(fy)),
+        // Back (-z): seen from behind, x runs left to right.
+        5 => (u + sw - 1 - fx, v + row(fy)),
+        // Left side (+x): seen from +x, z runs front (+z) to back.
+        0 => (u + sd - 1 - fz, v + row(fy)),
+        // Right side (-x): z runs back to front.
+        1 => (u + fz, v + row(fy)),
+        // Top: front edge at the bottom of the patch.
+        2 => (u + fx, v + fz),
+        // Bottom: front edge at the top of the patch.
+        _ => (u + fx, v + sd - 1 - fz),
+    }
+}
+
+/// The surface: vertex positions in cells, texture corners as `(paint index,
+/// u, v)` in quarter texels, and quads as four `(vertex, texture corner)`
+/// index pairs, counter-clockwise seen from outside.
+#[derive(Default)]
+struct Surface {
+    vertices: Vec<[i32; 3]>,
+    uvs: Vec<(usize, i32, i32)>,
+    quads: Vec<[(u32, u32); 4]>,
+    paints: Vec<Paint>,
+}
+
+fn surface(grid: &Grid, materials: &Materials, figures: &Figures) -> Surface {
+    let mut s = Surface::default();
+    let mut vertex_index: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut uv_index: HashMap<(usize, i32, i32), u32> = HashMap::new();
+    let mut paint_index: HashMap<Paint, usize> = HashMap::new();
+    for p in grid.points() {
+        let m = grid.get(p);
+        if m == 0 {
+            continue;
+        }
+        let mat = materials.list[m as usize - 1];
+        // Where the cell sits in its block, in sixteenths.
+        let local = [0, 1, 2].map(|a| (p[a] - 1).rem_euclid(N) as u8);
+        for (face, (d, corners, _)) in FACES.into_iter().enumerate() {
+            if grid.get(add(p, d)) != 0 {
+                continue;
+            }
+            let corner = |c: [f32; 3]| c.map(|v| v as u8);
+            // The texel the face shows, as its paint and the texel's corner
+            // `(u0, v0)` on it, in texels; plus each quad corner's texel corner.
+            let (pt, tex) = match mat {
+                Mat::Block(id, data) => (paint((id, data), face), corners.map(|c| face_uv(face, [0, 1, 2].map(|a| local[a] + corner(c)[a])))),
+                Mat::Part(i) => {
+                    let part = &figures.parts[i];
+                    let (x, y) = part_texel(part, figures.turns[i], figures.boxes[i], p, face);
+                    // One texel, whichever way the quad's corners run: the
+                    // corners pick its four edges by their order on the face.
+                    let unit = corners.map(|c| face_uv(face, corner(c)));
+                    let (umin, vmin) = (unit.iter().map(|t| t.0).min().unwrap(), unit.iter().map(|t| t.1).min().unwrap());
+                    let tex = unit.map(|(u, v)| (x as u8 + (u - umin), y as u8 + (v - vmin)));
+                    (Paint::Skin(part.figure), tex)
+                }
+            };
+            let pi = *paint_index.entry(pt).or_insert_with(|| {
+                s.paints.push(pt);
+                s.paints.len() - 1
+            });
+            // Pulled a quarter texel in towards the texel's centre so sampling
+            // never strays into a neighbour.
+            let (u0, v0) = (tex.iter().map(|t| t.0).min().unwrap() as i32, tex.iter().map(|t| t.1).min().unwrap() as i32);
+            let mut quad = [(0, 0); 4];
+            for (k, c) in corners.into_iter().enumerate() {
+                let v = add(p, corner(c).map(i32::from));
+                let vi = *vertex_index.entry(v).or_insert_with(|| {
+                    s.vertices.push(v);
+                    s.vertices.len() as u32 - 1
+                });
+                let quarter = |t: u8, t0: i32| if t as i32 == t0 { 4 * t0 + 1 } else { 4 * t0 + 3 };
+                let uv = (pi, quarter(tex[k].0, u0), quarter(tex[k].1, v0));
+                let ti = *uv_index.entry(uv).or_insert_with(|| {
+                    s.uvs.push(uv);
+                    s.uvs.len() as u32 - 1
+                });
+                quad[k] = (vi, ti);
+            }
+            s.quads.push(quad);
+        }
+    }
+    s
+}
+
+/// The print atlas: each block paint's 16x16 tile and each figure's 64x64
+/// skin, enlarged `scale` times with nearest-neighbour, opaque, brightened by
+/// `gain`. Tiles go in a square-ish grid, skins in a row below it. Returns the
+/// RGBA pixels, width, height, and each paint's top-left pixel.
+struct PrintAtlas {
+    rgba: Vec<u8>,
+    w: usize,
+    h: usize,
+    origins: Vec<[usize; 2]>,
+}
+
+fn print_atlas(paints: &[Paint], skins: &[&Skin], scale: usize, gain: f32) -> PrintAtlas {
+    let src_px = atlas::TILE_PX as usize;
+    let tile = src_px * scale;
+    let tiles = paints.iter().filter(|p| matches!(p, Paint::Tile(..))).count();
+    let skin_count = paints.len() - tiles;
+    let cols = (tiles as f64).sqrt().ceil().max(1.0) as usize;
+    let rows = tiles.div_ceil(cols);
+    let skin_px = 64 * scale;
+    let (w, h) = ((cols * tile).max(skin_count * skin_px), rows * tile + if skin_count > 0 { skin_px } else { 0 });
+    let mut out = vec![0u8; w * h * 4];
+    let mut origins = vec![[0, 0]; paints.len()];
+    let (mut ti, mut si) = (0, 0);
+    for (i, p) in paints.iter().enumerate() {
+        match p {
+            Paint::Tile(..) => {
+                origins[i] = [(ti % cols) * tile, (ti / cols) * tile];
+                ti += 1;
+            }
+            Paint::Skin(_) => {
+                origins[i] = [si * skin_px, rows * tile];
+                si += 1;
+            }
+        }
+    }
+    let mut put = |ox: usize, oy: usize, x: usize, y: usize, rgb: [f32; 3]| {
+        let px = [0, 1, 2].map(|c| (rgb[c] * gain).round().clamp(0.0, 255.0) as u8);
+        for yy in 0..scale {
+            for xx in 0..scale {
+                let o = ((oy + y * scale + yy) * w + ox + x * scale + xx) * 4;
+                out[o..o + 4].copy_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+        }
+    };
+    for (i, p) in paints.iter().enumerate() {
+        let [ox, oy] = origins[i];
+        let (t, color) = match *p {
+            Paint::Tile(t, color) => (t, color),
+            Paint::Skin(n) => {
+                // Transparent texels of the skin are never shown on a body
+                // box (the overlay was flattened), so any colour will do.
+                for y in 0..64 {
+                    for x in 0..64 {
+                        let s = skins[n].at(x, y);
+                        put(ox, oy, x, y, [s[0], s[1], s[2]].map(f32::from));
+                    }
+                }
+                continue;
+            }
+        };
+        let (sx, sy) = ((t as usize % atlas::COLS as usize) * src_px, (t as usize / atlas::COLS as usize) * src_px);
+        let texel = |x: usize, y: usize| -> [u8; 4] {
+            let o = ((sy + y) * atlas::WIDTH as usize + sx + x) * 4;
+            atlas::RGBA[o..o + 4].try_into().unwrap()
+        };
+        // See-through texels (leaf gaps, glass) take the tile's average
+        // opaque colour, a little darker, so the print shows depth there.
+        let solid: Vec<[u8; 4]> = (0..src_px * src_px).map(|k| texel(k % src_px, k / src_px)).filter(|p| p[3] >= 128).collect();
+        let fill = if solid.is_empty() {
+            [128.0; 3]
+        } else {
+            [0, 1, 2].map(|c| solid.iter().map(|p| p[c] as f32).sum::<f32>() / solid.len() as f32 * 0.7)
+        };
+        for y in 0..src_px {
+            for x in 0..src_px {
+                let p = texel(x, y);
+                let rgb: [f32; 3] = if p[3] >= 128 || (p[3] > 0 && solid.is_empty()) {
+                    [p[0], p[1], p[2]].map(f32::from)
+                } else {
+                    fill
+                };
+                put(ox, oy, x, y, [0, 1, 2].map(|c| rgb[c] * color[c] as f32 / 255.0));
+            }
+        }
+    }
+    PrintAtlas { rgba: out, w, h, origins }
+}
+
+fn png(rgba: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let mut enc = png::Encoder::new(&mut bytes, w as u32, h as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+fn obj(s: &Surface, mm_per_cell: f32, atlas: &PrintAtlas, scale: usize) -> String {
+    let mut o = String::new();
+    o += "# MemCraft print export. Units: millimetres.\nmtllib model.mtl\no memcraft\n";
+    // Shift so the model's lowest corner sits at the origin.
+    let min = [0, 1, 2].map(|a| s.vertices.iter().map(|v| v[a]).min().unwrap_or(0));
+    for v in &s.vertices {
+        let [x, y, z] = [0, 1, 2].map(|a| (v[a] - min[a]) as f32 * mm_per_cell);
+        writeln!(o, "v {x:.4} {y:.4} {z:.4}").unwrap();
+    }
+    for &(pi, u, v) in &s.uvs {
+        let [ox, oy] = atlas.origins[pi].map(|c| c as f32);
+        // Quarter texels to atlas pixels; OBJ's v runs upwards.
+        let (px, py) = (ox + u as f32 * scale as f32 / 4.0, oy + v as f32 * scale as f32 / 4.0);
+        writeln!(o, "vt {:.6} {:.6}", px / atlas.w as f32, 1.0 - py / atlas.h as f32).unwrap();
+    }
+    o += "usemtl atlas\ns off\n";
+    for q in &s.quads {
+        o += "f";
+        for (v, t) in q {
+            write!(o, " {}/{}", v + 1, t + 1).unwrap();
+        }
+        o += "\n";
+    }
+    o
+}
+
+const MTL: &str = "newmtl atlas\nKa 1.000 1.000 1.000\nKd 1.000 1.000 1.000\nKs 0.000 0.000 0.000\nNs 0\nd 1.0\nillum 1\nmap_Kd atlas.png\n";
+
+/// A finished piece: its cells, ready to mesh.
+struct Piece {
+    name: &'static str,
+    grid: Grid,
+    /// Sizes of loose bits dropped from it, in cells.
+    removed: Vec<usize>,
+}
+
+/// The whole model, made printable: blocks, figures, sealed, pockets filled,
+/// one piece.
+fn build(world: &World, opts: &Options, min_px: u8, materials: &mut Materials) -> Result<(Grid, Figures, String), String> {
+    let (lo, hi) = (opts.lo, opts.hi);
+    let mut grid = fill(world, lo, hi, min_px, materials);
+    let solid = grid.cells.iter().filter(|&&c| c != 0).count();
+    if solid == 0 {
+        return Err("the box holds nothing printable".into());
+    }
+    let figures = place_figures(&mut grid, lo, &opts.figures, materials)?;
+    let sealed = seal(&mut grid);
+    let pockets = fill_pockets(&mut grid);
+    let resealed = seal(&mut grid);
+    let removed = keep_largest(&mut grid);
+    let mut r = String::new();
+    writeln!(r, "cells: {solid} filled from blocks, {} added to seal edge/corner contacts, {pockets} in enclosed pockets", sealed + resealed).unwrap();
+    writeln!(r, "{}", describe_removed(&removed)).unwrap();
+    Ok((grid, figures, r))
+}
+
+fn describe_removed(removed: &[usize]) -> String {
+    if removed.is_empty() {
+        return "pieces: one".into();
+    }
+    let shown: Vec<String> = removed.iter().take(8).map(|n| n.to_string()).collect();
+    format!("pieces: kept the largest, removed {} loose piece(s) of {} cells{}", removed.len(), shown.join(", "), if removed.len() > 8 { ", ..." } else { "" })
+}
+
+/// Where a peg goes on the cut, and its size, in grid cells.
+#[derive(Debug, PartialEq)]
+struct Peg {
+    /// The socket's min corner on x and z (the peg sits `clearance` inside).
+    at: [i32; 2],
+    /// First row above the cut.
+    row: i32,
+    peg: i32,
+    height: i32,
+    clearance: i32,
+}
+
+/// Cuts `grid` into the rows below `row` and the rows from `row` up, each
+/// sealed again and kept to one piece, joined by a square peg standing on the
+/// lower piece and a socket in the upper one. The peg goes where both pieces
+/// are solid enough around it, as near the middle of their overlap as it can.
+fn split(grid: &Grid, row: i32, cell_mm: f32, wall: i32) -> Result<(Piece, Piece, Peg), String> {
+    let mut lower = grid.clone();
+    let mut upper = grid.clone();
+    for p in grid.points() {
+        let i = grid.index(p);
+        if p[1] >= row { lower.cells[i] = 0 } else { upper.cells[i] = 0 }
+    }
+    lower.rows = 1..row;
+    upper.rows = row..grid.size[1] - 1;
+    seal(&mut lower);
+    seal(&mut upper);
+    let lower_removed = keep_largest(&mut lower);
+    let upper_removed = keep_largest(&mut upper);
+
+    // About 4 mm square and tall, with a fifth of a millimetre of play.
+    let peg = (4.0 / cell_mm).round().max(2.0) as i32;
+    let clearance = (0.2 / cell_mm).round().max(1.0) as i32;
+    let (socket, depth) = (peg + 2 * clearance, peg + clearance);
+    let need = socket + 2 * wall;
+    let [sx, _, sz] = grid.size;
+    // Where a peg could stand: solid at the top of the lower piece, and solid
+    // above the cut for the socket's depth plus a wall.
+    let ok = |x: i32, z: i32| lower.get([x, row - 1, z]) != 0 && (row..row + depth + wall).all(|y| upper.get([x, y, z]) != 0);
+    let mut sum = vec![0i32; ((sx + 1) * (sz + 1)) as usize];
+    let at = |x: i32, z: i32| (z * (sx + 1) + x) as usize;
+    let (mut cx, mut cz, mut n) = (0i64, 0i64, 0i64);
+    for z in 0..sz {
+        for x in 0..sx {
+            let v = ok(x, z) as i32;
+            if v == 1 {
+                (cx, cz, n) = (cx + x as i64, cz + z as i64, n + 1);
+            }
+            sum[at(x + 1, z + 1)] = v + sum[at(x, z + 1)] + sum[at(x + 1, z)] - sum[at(x, z)];
+        }
+    }
+    let mut best: Option<([i32; 2], i64)> = None;
+    if n > 0 {
+        let (mx, mz) = (cx / n, cz / n);
+        for z in 0..=sz - need {
+            for x in 0..=sx - need {
+                let count = sum[at(x + need, z + need)] - sum[at(x, z + need)] - sum[at(x + need, z)] + sum[at(x, z)];
+                if count != need * need {
+                    continue;
+                }
+                let c = [x + wall, z + wall];
+                let d = (c[0] as i64 + socket as i64 / 2 - mx).pow(2) + (c[1] as i64 + socket as i64 / 2 - mz).pow(2);
+                if best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((c, d));
+                }
+            }
+        }
+    }
+    let Some((at_xz, _)) = best else {
+        return Err("no room for a peg where the pieces meet; try another --split-y".into());
+    };
+    let peg_info = Peg { at: at_xz, row, peg, height: peg, clearance };
+    for y in row..row + depth {
+        for z in at_xz[1]..at_xz[1] + socket {
+            for x in at_xz[0]..at_xz[0] + socket {
+                upper.set([x, y, z], 0);
+            }
+        }
+    }
+    for y in row..row + peg {
+        for z in at_xz[1] + clearance..at_xz[1] + clearance + peg {
+            for x in at_xz[0] + clearance..at_xz[0] + clearance + peg {
+                let below = lower.get([x, row - 1, z]);
+                lower.set([x, y, z], below);
+            }
+        }
+    }
+    Ok((Piece { name: "lower", grid: lower, removed: lower_removed }, Piece { name: "upper", grid: upper, removed: upper_removed }, peg_info))
+}
+
+/// Meshes a piece and writes its zip; returns its report lines.
+fn write_piece(piece: &Piece, materials: &Materials, figures: &Figures, opts: &Options, path: &std::path::Path) -> Result<String, String> {
+    let s = surface(&piece.grid, materials, figures);
+    let skins: Vec<&Skin> = opts.figures.iter().map(|f| &f.skin).collect();
+    let atlas = print_atlas(&s.paints, &skins, opts.scale, opts.gain);
+    let mm_per_cell = opts.mm_per_block / N as f32;
+    let obj = obj(&s, mm_per_cell, &atlas, opts.scale);
+    let png = png(&atlas.rgba, atlas.w, atlas.h)?;
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in [("model.obj", obj.as_bytes()), ("model.mtl", MTL.as_bytes()), ("atlas.png", &png[..])] {
+        zip.start_file(name, options).map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    let bytes = zip.finish().map_err(|e| e.to_string())?.into_inner();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+
+    let extent = [0, 1, 2].map(|a| {
+        let (min, max) = s.vertices.iter().fold((i32::MAX, i32::MIN), |(lo, hi), v| (lo.min(v[a]), hi.max(v[a])));
+        (max - min) as f32 * mm_per_cell
+    });
+    let volume = piece.grid.cells.iter().filter(|&&c| c != 0).count() as f32 * mm_per_cell.powi(3) / 1000.0;
+    let mut r = String::new();
+    writeln!(r, "[{}] {}", piece.name, describe_removed(&piece.removed)).unwrap();
+    writeln!(r, "[{}] mesh: {} quads, {} vertices; atlas {} x {} px ({} block textures, {} skins)", piece.name, s.quads.len(), s.vertices.len(), atlas.w, atlas.h,
+        s.paints.iter().filter(|p| matches!(p, Paint::Tile(..))).count(), s.paints.iter().filter(|p| matches!(p, Paint::Skin(_))).count()).unwrap();
+    writeln!(r, "[{}] size: {:.1} x {:.1} x {:.1} mm (x, y up, z), volume {volume:.0} cm3", piece.name, extent[0], extent[1], extent[2]).unwrap();
+    writeln!(r, "[{}] wrote {} ({:.1} MB)", piece.name, path.display(), bytes.len() as f64 / 1e6).unwrap();
+    Ok(r)
+}
+
+/// `out.zip` with `-name` before the extension.
+fn piece_path(out: &std::path::Path, name: &str) -> PathBuf {
+    let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("print");
+    out.with_file_name(format!("{stem}-{name}.zip"))
+}
+
+fn export(world: &World, opts: &Options) -> Result<String, String> {
+    let (lo, hi) = (opts.lo, opts.hi);
+    let mut materials = Materials::default();
+    // The thinnest part the shop takes, in sixteenths at this scale.
+    let cell_mm = opts.mm_per_block / N as f32;
+    let min_px = (MIN_WALL_MM / cell_mm).ceil() as u8;
+    let (grid, figures, built) = build(world, opts, min_px, &mut materials)?;
+
+    let mut r = String::new();
+    writeln!(r, "box {lo:?}..={hi:?}: {} x {} x {} blocks (x, y, z) at {} mm per block; fences thickened to {min_px} px", hi[0] - lo[0] + 1, hi[1] - lo[1] + 1, hi[2] - lo[2] + 1, opts.mm_per_block).unwrap();
+    let mut counts: HashMap<(u8, u8), usize> = HashMap::new();
+    for x in lo[0]..=hi[0] {
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                let b = world.block(x, y, z);
+                if b.0 != 0 {
+                    *counts.entry(b).or_default() += 1;
+                }
+            }
+        }
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let skipped: Vec<String> = counts.iter().filter(|(b, _)| matches!(look(b.0, b.1).shape, Shape::Cross)).map(|(b, n)| format!("{}:{} x{n}", b.0, b.1)).collect();
+    let listed: Vec<String> = counts.iter().take(12).map(|(b, n)| format!("{}:{} x{n}", b.0, b.1)).collect();
+    writeln!(r, "blocks (id:data x count): {}{}", listed.join(", "), if counts.len() > 12 { ", ..." } else { "" }).unwrap();
+    if !skipped.is_empty() {
+        writeln!(r, "left out (flat sprites): {}", skipped.join(", ")).unwrap();
+    }
+    for f in &opts.figures {
+        writeln!(r, "figure at {:?} facing {}, {} cells tall", f.block, ["south", "west", "north", "east"][f.turns % 4], f.legs + 20).unwrap();
+    }
+    r += &built;
+
+    match opts.split {
+        None => r += &write_piece(&Piece { name: "whole", grid, removed: vec![] }, &materials, &figures, opts, &opts.out)?,
+        Some(y) => {
+            let (lower, upper, peg) = split(&grid, 1 + (y - lo[1]) * N, cell_mm, min_px as i32)?;
+            writeln!(r, "split below y={y}: peg {:.1} mm square and tall, socket {:.1} mm with {:.2} mm play per side", peg.peg as f32 * cell_mm, (peg.peg + 2 * peg.clearance) as f32 * cell_mm, peg.clearance as f32 * cell_mm).unwrap();
+            for piece in [lower, upper] {
+                r += &write_piece(&piece, &materials, &figures, opts, &piece_path(&opts.out, piece.name))?;
+            }
+        }
+    }
+    Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid_of(cells: &[[i32; 3]], inner: [i32; 3]) -> Grid {
+        let mut g = Grid::new(inner);
+        for &c in cells {
+            g.set(add(c, [1, 1, 1]), 1);
+        }
+        g
+    }
+
+    fn filled(g: &Grid) -> usize {
+        g.cells.iter().filter(|&&c| c != 0).count()
+    }
+
+    #[test]
+    fn thickening_grows_thin_boxes_about_their_centre_inside_the_block() {
+        // A rail running north: 2 wide, 3 tall, full length.
+        assert_eq!(thicken([7, 6, 0, 9, 9, 16], 4), [6, 6, 0, 10, 10, 16]);
+        // Against the block's edge it shifts inwards rather than leave it.
+        assert_eq!(thicken([0, 0, 0, 1, 16, 16], 4), [0, 0, 0, 4, 16, 16]);
+        assert_eq!(thicken([15, 0, 0, 16, 16, 16], 4), [12, 0, 0, 16, 16, 16]);
+        // Thick enough already: unchanged.
+        assert_eq!(thicken([6, 0, 6, 10, 16, 10], 4), [6, 0, 6, 10, 16, 10]);
+    }
+
+    #[test]
+    fn a_turned_figure_shows_its_front_the_way_it_faces() {
+        // Facing +z, the +z face is the front; facing west (-x), it is -x.
+        assert_eq!(figure_face(4, 0), 4);
+        assert_eq!(figure_face(1, 1), 4);
+        assert_eq!(figure_face(5, 2), 4);
+        assert_eq!(figure_face(0, 3), 4);
+        assert_eq!(figure_face(2, 1), 2, "tops stay tops");
+        // Turning a quarter moves +z (in front) to -x, as Minecraft yaw does.
+        assert_eq!(turn_xz([0, 1], 1), [-1, 0]);
+    }
+
+    #[test]
+    fn figure_faces_sample_the_matching_skin_patches() {
+        let parts = figure_parts(0, 12);
+        let head = parts[5];
+        let bx = [0, 0, 0, 8, 8, 8];
+        // The front face's top-left texel as seen from the front is the
+        // figure's right (-x), top row: the head's front patch at (8, 8).
+        assert_eq!(part_texel(&head, 0, bx, [0, 7, 7], 4), (8, 8));
+        assert_eq!(part_texel(&head, 0, bx, [7, 0, 7], 4), (15, 15));
+        // The back, seen from behind, starts at the figure's left (+x).
+        assert_eq!(part_texel(&head, 0, bx, [7, 7, 0], 5), (24, 8));
+        // Shortened legs (8 cells) still span the skin's 12 rows.
+        let leg = figure_parts(0, 8)[0];
+        let bx = [0, 0, 0, 4, 8, 4];
+        assert_eq!(part_texel(&leg, 0, bx, [0, 7, 3], 4).1, 20);
+        assert_eq!(part_texel(&leg, 0, bx, [0, 0, 3], 4).1, 20 + 10);
+    }
+
+    #[test]
+    fn overlay_texels_are_painted_onto_the_body() {
+        let mut px = vec![[0, 0, 0, 0]; 64 * 64];
+        px[8 * 64 + 8] = [1, 1, 1, 255]; // head front
+        px[8 * 64 + 40] = [9, 9, 9, 255]; // hat front, opaque
+        px[8 * 64 + 9] = [2, 2, 2, 255];
+        let mut skin = Skin(px);
+        skin.flatten_overlay();
+        assert_eq!(skin.at(8, 8), [9, 9, 9, 255]);
+        assert_eq!(skin.at(9, 8), [2, 2, 2, 255], "a transparent hat texel leaves the face");
+    }
+
+    #[test]
+    fn a_split_gives_two_closed_pieces_joined_by_a_peg() {
+        let world = World::open_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../worlds/My World")).unwrap();
+        let mut materials = Materials::default();
+        // A slice of the tree trunk (solid logs from y = 70 up).
+        let mut grid = fill(&world, [63, 72, 97], [67, 76, 101], 4, &mut materials);
+        seal(&mut grid);
+        fill_pockets(&mut grid);
+        keep_largest(&mut grid);
+        let (lower, upper, peg) = split(&grid, 1 + 2 * N, 0.5, 4).unwrap();
+        for piece in [&lower, &upper] {
+            let s = surface(&piece.grid, &materials, &Figures::default());
+            assert!(!s.quads.is_empty());
+            assert_closed(&s);
+        }
+        // The peg stands above the cut on the lower piece, inside the socket
+        // cut into the upper one, with play on every side.
+        let c = [peg.at[0] + peg.clearance, peg.row, peg.at[1] + peg.clearance];
+        assert_ne!(lower.grid.get(c), 0);
+        assert_eq!(upper.grid.get(c), 0);
+        assert_eq!(upper.grid.get([peg.at[0], peg.row, peg.at[1]]), 0, "clearance around the peg");
+        assert_eq!(lower.grid.get([peg.at[0], peg.row, peg.at[1]]), 0);
+    }
+
+    #[test]
+    fn only_face_connected_fillings_are_well_composed() {
+        assert!(well_composed(0) && well_composed(255));
+        assert!(well_composed(0b0000_0011), "two cells sharing a face");
+        assert!(!well_composed(0b0000_1001), "two cells sharing only an edge");
+        assert!(!well_composed(0b1000_0001), "two cells sharing only a corner");
+        assert!(!well_composed(!0b1000_0001), "an empty pair sharing only a corner");
+    }
+
+    #[test]
+    fn sealing_fills_edge_contacts_and_leaves_faces_alone() {
+        let mut g = grid_of(&[[0, 0, 0], [1, 0, 0]], [3, 3, 3]);
+        assert_eq!(seal(&mut g), 0);
+        let mut g = grid_of(&[[0, 0, 0], [1, 1, 0]], [3, 3, 3]);
+        assert!(seal(&mut g) > 0);
+        assert!(g.cells.iter().all(|&c| c == 0 || c == 1));
+        for p in g.points().collect::<Vec<_>>() {
+            assert!(p.iter().all(|&v| v > 0) || g.get(p) == 0, "padding stays empty");
+        }
+    }
+
+    #[test]
+    fn pockets_are_filled_and_loose_pieces_dropped() {
+        // A hollow 3x3x3 shell and a loose cell beside it.
+        let mut cells: Vec<[i32; 3]> = (0..27).map(|i| [i % 3, i / 3 % 3, i / 9]).filter(|&p| p != [1, 1, 1]).collect();
+        cells.push([5, 0, 0]);
+        let mut g = grid_of(&cells, [6, 3, 3]);
+        assert_eq!(fill_pockets(&mut g), 1);
+        assert_eq!(keep_largest(&mut g), vec![1]);
+        assert_eq!(filled(&g), 27);
+    }
+
+    /// Every edge of the surface is shared by exactly two quads, once in each
+    /// direction: the mesh is closed and consistently wound.
+    fn assert_closed(s: &Surface) {
+        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        for q in &s.quads {
+            for k in 0..4 {
+                let (a, b) = (q[k].0, q[(k + 1) % 4].0);
+                *edges.entry((a, b)).or_default() += 1;
+            }
+        }
+        for (&(a, b), &n) in &edges {
+            assert_eq!(n, 1, "edge {a}-{b} used {n} times the same way");
+            assert_eq!(edges.get(&(b, a)), Some(&1), "edge {a}-{b} has no opposite");
+        }
+    }
+
+    #[test]
+    fn the_sample_world_exports_as_one_closed_surface() {
+        let world = World::open_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../worlds/My World")).unwrap();
+        let mut materials = Materials::default();
+        let mut grid = fill(&world, [59, 69, 94], [62, 80, 97], 4, &mut materials);
+        seal(&mut grid);
+        fill_pockets(&mut grid);
+        seal(&mut grid);
+        keep_largest(&mut grid);
+        let s = surface(&grid, &materials, &Figures::default());
+        assert!(!s.quads.is_empty());
+        assert_closed(&s);
+        // Outward winding: the signed volume is positive.
+        let vol: i64 = s
+            .quads
+            .iter()
+            .map(|q| {
+                let p = q.map(|(v, _)| s.vertices[v as usize].map(i64::from));
+                let tri = |a: [i64; 3], b: [i64; 3], c: [i64; 3]| {
+                    a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+                };
+                tri(p[0], p[1], p[2]) + tri(p[0], p[2], p[3])
+            })
+            .sum();
+        assert_eq!(vol, 6 * filled(&grid) as i64);
+    }
+}
