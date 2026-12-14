@@ -64,13 +64,13 @@ The endpoints are `GET /api/world` (the probe: `{"name": ...}`), `GET /api/world
 
 ## Export a piece of the world for 3D printing
 
-`print-export` turns a box of the world into one sealed, textured solid for full-colour printing (OBJ + MTL + PNG, zipped, in millimetres), optionally with player figures standing in it and cut in two with a peg joint. `scripts/print_check.py` re-imports a zip in Blender the way a print shop would, checks that it is closed and in one piece, reports its size, and renders a preview. F3 in the viewer shows the block coordinates to use.
+`print-export` turns a box of the world into one sealed, textured solid for full-colour printing (OBJ + MTL + PNG, zipped, in millimetres), optionally with player figures standing in it, cut in two with a peg joint, and a QR code printed in colour on the bottom. `scripts/print_check.py` re-imports a zip in Blender the way a print shop would, checks that it is closed and in one piece, reports its size, and renders a preview. F3 in the viewer shows the block coordinates to use.
 
 ```sh
 S=crates/memcraft-viewer/assets/skins
 cargo run --release -p memcraft-viewer --bin print-export -- --mm-per-block 8 \
   --figure $S/steve.png@64,95,103 --figure $S/mem.png@65,95,103,s,legs=8 \
-  --split-y 94 59,69,94 70,105,105 out/treehouse.zip
+  --split-y 94 --qr https://j15r.com/memcraft 59,69,94 70,105,105 out/treehouse.zip
 blender -b --python scripts/print_check.py -- out/treehouse-upper.zip [--blend out/upper.blend]
 ```
 

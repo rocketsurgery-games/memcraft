@@ -38,6 +38,7 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "bevy_ui_render",
     "default_font",
 ] }
+qrcodegen = "1"
 
 [build-dependencies]
 # Reads the texture PNGs at build time; the atlas is embedded as raw pixels, so

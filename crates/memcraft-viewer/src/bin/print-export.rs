@@ -6,7 +6,7 @@
 //! S=crates/memcraft-viewer/assets/skins
 //! cargo run --release -p memcraft-viewer --bin print-export -- --mm-per-block 8 \
 //!     --figure $S/steve.png@64,95,103 --figure $S/mem.png@65,95,103,s,legs=8 \
-//!     --split-y 94 59,69,94 70,105,105 out/treehouse.zip
+//!     --split-y 94 --qr https://j15r.com/memcraft 59,69,94 70,105,105 out/treehouse.zip
 //! blender -b --python scripts/print_check.py -- out/treehouse-upper.zip
 //! ```
 //!
@@ -69,15 +69,18 @@ struct Options {
     gain: f32,
     figures: Vec<Figure>,
     split: Option<i32>,
+    qr: Option<String>,
 }
 
 const USAGE: &str = "usage: print-export [--world DIR] [--mm-per-block 10] [--scale 16] [--gain 1.0]
-                    [--figure SKIN.png@X,Y,Z[,FACING][,legs=N]]... [--split-y Y]
+                    [--figure SKIN.png@X,Y,Z[,FACING][,legs=N]]... [--split-y Y] [--qr TEXT]
                     X0,Y0,Z0 X1,Y1,Z1 OUT.zip
   --figure: a player standing in block X,Y,Z (feet on its floor), FACING one of
             s (+z, default), w (-x), n (-z), e (+x); legs=8 for a shorter one
   --split-y: cut into two pieces, blocks below Y and from Y up, joined by a peg
-            in the middle of the cut; writes OUT-lower.zip and OUT-upper.zip";
+            in the middle of the cut; writes OUT-lower.zip and OUT-upper.zip
+  --qr: a QR code of TEXT (a URL) printed in colour on the bottom, as large
+            as the flat part of the bottom allows";
 
 /// Reads `SKIN.png@X,Y,Z[,FACING][,legs=N]`.
 fn parse_figure(s: &str) -> Result<Figure, String> {
@@ -110,7 +113,7 @@ fn parse_figure(s: &str) -> Result<Figure, String> {
 fn parse_args() -> Result<Options, String> {
     let mut world = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../worlds/My World"));
     let (mut mm_per_block, mut scale, mut gain) = (10.0, 16, 1.0);
-    let (mut figures, mut split) = (Vec::new(), None);
+    let (mut figures, mut split, mut qr) = (Vec::new(), None, None);
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -121,6 +124,7 @@ fn parse_args() -> Result<Options, String> {
             "--scale" => scale = value()?.parse().map_err(|e| format!("--scale: {e}"))?,
             "--gain" => gain = value()?.parse().map_err(|e| format!("--gain: {e}"))?,
             "--figure" => figures.push(parse_figure(&value()?)?),
+            "--qr" => qr = Some(value()?),
             "--split-y" => split = Some(value()?.parse().map_err(|e| format!("--split-y: {e}"))?),
             _ => rest.push(a),
         }
@@ -138,7 +142,7 @@ fn parse_args() -> Result<Options, String> {
     {
         return Err(format!("--split-y {y} must be above the box's bottom ({}) and at most its top ({})", lo[1], hi[1]));
     }
-    Ok(Options { world, lo, hi, out: out.into(), mm_per_block, scale, gain, figures, split })
+    Ok(Options { world, lo, hi, out: out.into(), mm_per_block, scale, gain, figures, split, qr })
 }
 
 fn main() {
@@ -438,13 +442,102 @@ enum Paint {
     /// An atlas tile multiplied by a colour (white for textured blocks, the
     /// block's colour on the white tile for the rest).
     Tile(Tile, [u8; 3]),
-    /// The whole 64x64 skin of figure `n`, as a 4x4 group of patches.
-    Skin(usize),
+    /// Extra image `n` of the atlas: the figures' skins, then the QR code.
+    Image(usize),
 }
 
 fn paint(block: (u8, u8), face: usize) -> Paint {
     let l = look(block.0, block.1);
     Paint::Tile(l.tiles[face], l.color.map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8))
+}
+
+// The QR code on the bottom.
+
+/// Modules of white margin a QR code needs around it to scan.
+const QUIET: usize = 4;
+
+/// A QR code laid on the bottom face of the model: which bottom cells show
+/// which module. Purely colour: the bottom stays flat.
+struct QrPatch {
+    text: String,
+    /// Index of its picture among the atlas's extra images.
+    image: usize,
+    /// Modules per side, without the quiet zone.
+    size: usize,
+    modules: Vec<bool>,
+    /// Grid cells per module.
+    module: i32,
+    /// The grid cell at the picture's top-left as seen from below (min x,
+    /// max z), quiet zone included, and the bottom row.
+    origin: [i32; 2],
+    row: i32,
+}
+
+impl QrPatch {
+    /// The smallest QR code of `text` (byte mode, error correction raised as
+    /// far as that size allows), as large as fits on a fully solid square of
+    /// the bottom row, centred on it.
+    fn place(grid: &Grid, text: &str, image: usize, cell_mm: f32) -> Result<QrPatch, String> {
+        use qrcodegen::{QrCode, QrCodeEcc};
+        let code = QrCode::encode_text(text, QrCodeEcc::Low).map_err(|_| format!("--qr {text:?}: too long for a QR code"))?;
+        let size = code.size() as usize;
+        let modules = (0..size * size).map(|i| code.get_module((i % size) as i32, (i / size) as i32)).collect();
+        let row = 1;
+        let solid = |x: i32, z: i32| grid.get([x, row, z]) != 0;
+        // The bottom's extent.
+        let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
+        for z in 0..grid.size[2] {
+            for x in 0..grid.size[0] {
+                if solid(x, z) {
+                    (lo, hi) = ([lo[0].min(x), lo[1].min(z)], [hi[0].max(x), hi[1].max(z)]);
+                }
+            }
+        }
+        if lo[0] > hi[0] {
+            return Err("--qr: the piece has no bottom".into());
+        }
+        let span = (size + 2 * QUIET) as i32;
+        let biggest = ((hi[0] - lo[0] + 1).min(hi[1] - lo[1] + 1)) / span;
+        // At least a millimetre per module, or phones will not read it.
+        let smallest = (1.0 / cell_mm).ceil() as i32;
+        for module in (smallest.max(1)..=biggest).rev() {
+            let side = span * module;
+            let x0 = (lo[0] + hi[0] + 1 - side) / 2;
+            let z0 = (lo[1] + hi[1] + 1 - side) / 2;
+            if (z0..z0 + side).all(|z| (x0..x0 + side).all(|x| solid(x, z) && grid.get([x, row - 1, z]) == 0)) {
+                return Ok(QrPatch { text: text.into(), image, size, modules, module, origin: [x0, z0 + side - 1], row });
+            }
+        }
+        Err(format!("--qr: no flat, solid square on the bottom big enough for {span} modules of 1 mm"))
+    }
+
+    /// The picture: one texel per module, quiet zone included; dark modules
+    /// black, the rest white.
+    fn image(&self) -> Image {
+        let n = self.size + 2 * QUIET;
+        let rgb = (0..n * n)
+            .map(|i| {
+                let (x, y) = ((i % n) as isize - QUIET as isize, (i / n) as isize - QUIET as isize);
+                let dark = (0..self.size as isize).contains(&x) && (0..self.size as isize).contains(&y) && self.modules[y as usize * self.size + x as usize];
+                if dark { [0, 0, 0] } else { [255, 255, 255] }
+            })
+            .collect();
+        Image { w: n, h: n, rgb }
+    }
+
+    /// The texel `(x, y)` of the picture the bottom face of cell `p` shows,
+    /// if it is under the code.
+    fn texel(&self, p: [i32; 3]) -> Option<(u8, u8)> {
+        if p[1] != self.row {
+            return None;
+        }
+        let n = (self.size + 2 * QUIET) as i32 * self.module;
+        let (dx, dz) = (p[0] - self.origin[0], self.origin[1] - p[2]);
+        if !(0..n).contains(&dx) || !(0..n).contains(&dz) {
+            return None;
+        }
+        Some(((dx / self.module) as u8, (dz / self.module) as u8))
+    }
 }
 
 // Characters.
@@ -686,7 +779,7 @@ struct Surface {
     paints: Vec<Paint>,
 }
 
-fn surface(grid: &Grid, materials: &Materials, figures: &Figures) -> Surface {
+fn surface(grid: &Grid, materials: &Materials, figures: &Figures, qr: Option<&QrPatch>) -> Surface {
     let mut s = Surface::default();
     let mut vertex_index: HashMap<[i32; 3], u32> = HashMap::new();
     let mut uv_index: HashMap<(usize, i32, i32), u32> = HashMap::new();
@@ -706,7 +799,15 @@ fn surface(grid: &Grid, materials: &Materials, figures: &Figures) -> Surface {
             let corner = |c: [f32; 3]| c.map(|v| v as u8);
             // The texel the face shows, as its paint and the texel's corner
             // `(u0, v0)` on it, in texels; plus each quad corner's texel corner.
+            let qr_texel = qr.and_then(|q| if face == 3 { q.texel(p) } else { None });
             let (pt, tex) = match mat {
+                _ if qr_texel.is_some() => {
+                    let (x, y) = qr_texel.unwrap();
+                    // Seen from below with +x to the right, +z is up: u runs
+                    // with x, v against z.
+                    let tex = corners.map(|c| (x + c[0] as u8, y + 1 - c[2] as u8));
+                    (Paint::Image(qr.unwrap().image), tex)
+                }
                 Mat::Block(id, data) => (paint((id, data), face), corners.map(|c| face_uv(face, [0, 1, 2].map(|a| local[a] + corner(c)[a])))),
                 Mat::Part(i) => {
                     let part = &figures.parts[i];
@@ -716,7 +817,7 @@ fn surface(grid: &Grid, materials: &Materials, figures: &Figures) -> Surface {
                     let unit = corners.map(|c| face_uv(face, corner(c)));
                     let (umin, vmin) = (unit.iter().map(|t| t.0).min().unwrap(), unit.iter().map(|t| t.1).min().unwrap());
                     let tex = unit.map(|(u, v)| (x as u8 + (u - umin), y as u8 + (v - vmin)));
-                    (Paint::Skin(part.figure), tex)
+                    (Paint::Image(part.figure), tex)
                 }
             };
             let pi = *paint_index.entry(pt).or_insert_with(|| {
@@ -758,27 +859,42 @@ struct PrintAtlas {
     origins: Vec<[usize; 2]>,
 }
 
-fn print_atlas(paints: &[Paint], skins: &[&Skin], scale: usize, gain: f32) -> PrintAtlas {
+/// An extra picture for the atlas, in texels: `w` x `h` sRGB.
+struct Image {
+    w: usize,
+    h: usize,
+    rgb: Vec<[u8; 3]>,
+}
+
+impl Image {
+    fn of_skin(skin: &Skin) -> Image {
+        Image { w: 64, h: 64, rgb: skin.0.iter().map(|p| [p[0], p[1], p[2]]).collect() }
+    }
+}
+
+fn print_atlas(paints: &[Paint], images: &[Image], scale: usize, gain: f32) -> PrintAtlas {
     let src_px = atlas::TILE_PX as usize;
     let tile = src_px * scale;
     let tiles = paints.iter().filter(|p| matches!(p, Paint::Tile(..))).count();
-    let skin_count = paints.len() - tiles;
     let cols = (tiles as f64).sqrt().ceil().max(1.0) as usize;
     let rows = tiles.div_ceil(cols);
-    let skin_px = 64 * scale;
-    let (w, h) = ((cols * tile).max(skin_count * skin_px), rows * tile + if skin_count > 0 { skin_px } else { 0 });
+    // Images used, in a row below the tiles.
+    let used: Vec<usize> = paints.iter().filter_map(|p| if let Paint::Image(n) = p { Some(*n) } else { None }).collect();
+    let row_w: usize = used.iter().map(|&n| images[n].w * scale).sum();
+    let row_h = used.iter().map(|&n| images[n].h * scale).max().unwrap_or(0);
+    let (w, h) = ((cols * tile).max(row_w), rows * tile + row_h);
     let mut out = vec![0u8; w * h * 4];
     let mut origins = vec![[0, 0]; paints.len()];
-    let (mut ti, mut si) = (0, 0);
+    let (mut ti, mut ix) = (0, 0);
     for (i, p) in paints.iter().enumerate() {
         match p {
             Paint::Tile(..) => {
                 origins[i] = [(ti % cols) * tile, (ti / cols) * tile];
                 ti += 1;
             }
-            Paint::Skin(_) => {
-                origins[i] = [si * skin_px, rows * tile];
-                si += 1;
+            Paint::Image(n) => {
+                origins[i] = [ix, rows * tile];
+                ix += images[*n].w * scale;
             }
         }
     }
@@ -795,13 +911,13 @@ fn print_atlas(paints: &[Paint], skins: &[&Skin], scale: usize, gain: f32) -> Pr
         let [ox, oy] = origins[i];
         let (t, color) = match *p {
             Paint::Tile(t, color) => (t, color),
-            Paint::Skin(n) => {
-                // Transparent texels of the skin are never shown on a body
-                // box (the overlay was flattened), so any colour will do.
-                for y in 0..64 {
-                    for x in 0..64 {
-                        let s = skins[n].at(x, y);
-                        put(ox, oy, x, y, [s[0], s[1], s[2]].map(f32::from));
+            Paint::Image(n) => {
+                // Transparent texels of a skin are never shown on a body box
+                // (the overlay was flattened), so their colour does not matter.
+                let im = &images[n];
+                for y in 0..im.h {
+                    for x in 0..im.w {
+                        put(ox, oy, x, y, im.rgb[y * im.w + x].map(f32::from));
                     }
                 }
                 continue;
@@ -1002,9 +1118,17 @@ fn split(grid: &Grid, row: i32, cell_mm: f32, wall: i32) -> Result<(Piece, Piece
 
 /// Meshes a piece and writes its zip; returns its report lines.
 fn write_piece(piece: &Piece, materials: &Materials, figures: &Figures, opts: &Options, path: &std::path::Path) -> Result<String, String> {
-    let s = surface(&piece.grid, materials, figures);
-    let skins: Vec<&Skin> = opts.figures.iter().map(|f| &f.skin).collect();
-    let atlas = print_atlas(&s.paints, &skins, opts.scale, opts.gain);
+    let mut images: Vec<Image> = opts.figures.iter().map(|f| Image::of_skin(&f.skin)).collect();
+    // The QR code goes on the bottom of the piece that has the model's floor.
+    let qr = match &opts.qr {
+        Some(text) if piece.grid.rows.start == 1 => Some(QrPatch::place(&piece.grid, text, images.len(), opts.mm_per_block / N as f32)?),
+        _ => None,
+    };
+    if let Some(q) = &qr {
+        images.push(q.image());
+    }
+    let s = surface(&piece.grid, materials, figures, qr.as_ref());
+    let atlas = print_atlas(&s.paints, &images, opts.scale, opts.gain);
     let mm_per_cell = opts.mm_per_block / N as f32;
     let obj = obj(&s, mm_per_cell, &atlas, opts.scale);
     let png = png(&atlas.rgba, atlas.w, atlas.h)?;
@@ -1029,7 +1153,12 @@ fn write_piece(piece: &Piece, materials: &Materials, figures: &Figures, opts: &O
     let mut r = String::new();
     writeln!(r, "[{}] {}", piece.name, describe_removed(&piece.removed)).unwrap();
     writeln!(r, "[{}] mesh: {} quads, {} vertices; atlas {} x {} px ({} block textures, {} skins)", piece.name, s.quads.len(), s.vertices.len(), atlas.w, atlas.h,
-        s.paints.iter().filter(|p| matches!(p, Paint::Tile(..))).count(), s.paints.iter().filter(|p| matches!(p, Paint::Skin(_))).count()).unwrap();
+        s.paints.iter().filter(|p| matches!(p, Paint::Tile(..))).count(), s.paints.iter().filter(|p| matches!(p, Paint::Image(_))).count()).unwrap();
+    if let Some(q) = &qr {
+        let cell_mm = opts.mm_per_block / N as f32;
+        writeln!(r, "[{}] QR code on the bottom: {:?}, {} x {} modules of {:.1} mm, {:.1} mm square with its quiet zone", piece.name, q.text, q.size, q.size,
+            q.module as f32 * cell_mm, (q.size + 2 * QUIET) as f32 * q.module as f32 * cell_mm).unwrap();
+    }
     writeln!(r, "[{}] size: {:.1} x {:.1} x {:.1} mm (x, y up, z), volume {volume:.0} cm3", piece.name, extent[0], extent[1], extent[2]).unwrap();
     writeln!(r, "[{}] wrote {} ({:.1} MB)", piece.name, path.display(), bytes.len() as f64 / 1e6).unwrap();
     Ok(r)
@@ -1168,7 +1297,7 @@ mod tests {
         keep_largest(&mut grid);
         let (lower, upper, peg) = split(&grid, 1 + 2 * N, 0.5, 4).unwrap();
         for piece in [&lower, &upper] {
-            let s = surface(&piece.grid, &materials, &Figures::default());
+            let s = surface(&piece.grid, &materials, &Figures::default(), None);
             assert!(!s.quads.is_empty());
             assert_closed(&s);
         }
@@ -1179,6 +1308,24 @@ mod tests {
         assert_eq!(upper.grid.get(c), 0);
         assert_eq!(upper.grid.get([peg.at[0], peg.row, peg.at[1]]), 0, "clearance around the peg");
         assert_eq!(lower.grid.get([peg.at[0], peg.row, peg.at[1]]), 0);
+    }
+
+    #[test]
+    fn the_qr_code_takes_the_largest_centred_square_of_the_bottom() {
+        // A solid 40x40-cell slab, 2 cells thick, at 1 mm per cell.
+        let cells: Vec<[i32; 3]> = (0..40 * 40 * 2).map(|i| [i % 40, i / 1600, i / 40 % 40]).collect();
+        let g = grid_of(&cells, [40, 2, 40]);
+        let q = QrPatch::place(&g, "https://j15r.com/memcraft", 0, 1.0).unwrap();
+        assert_eq!(q.size, 25, "version 2 is the smallest that holds the URL");
+        assert_eq!(q.module, 1, "33 modules with the quiet zone fit once in 40 cells");
+        // Centred: the picture starts 3 cells in (40 - 33 = 7, floored half).
+        assert_eq!(q.texel([1 + 3, 1, 1 + 3 + 32]), Some((0, 0)));
+        assert_eq!(q.texel([1 + 3 + 32, 1, 1 + 3]), Some((32, 32)));
+        assert_eq!(q.texel([1 + 2, 1, 1 + 10]), None, "outside the picture");
+        assert_eq!(q.texel([1 + 10, 2, 1 + 10]), None, "only the bottom row");
+        // At 0.5 mm per cell a 1 mm module needs 2 cells, 66 in all: refused
+        // rather than printed too small to read.
+        assert!(QrPatch::place(&g, "https://j15r.com/memcraft", 0, 0.5).is_err());
     }
 
     #[test]
@@ -1238,7 +1385,7 @@ mod tests {
         fill_pockets(&mut grid);
         seal(&mut grid);
         keep_largest(&mut grid);
-        let s = surface(&grid, &materials, &Figures::default());
+        let s = surface(&grid, &materials, &Figures::default(), None);
         assert!(!s.quads.is_empty());
         assert_closed(&s);
         // Outward winding: the signed volume is positive.
