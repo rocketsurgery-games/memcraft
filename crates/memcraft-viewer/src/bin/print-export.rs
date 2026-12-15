@@ -964,9 +964,14 @@ fn png(rgba: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
 
 fn obj(s: &Surface, mm_per_cell: f32, atlas: &PrintAtlas, scale: usize) -> String {
     let mut o = String::new();
-    o += "# MemCraft print export. Units: millimetres.\nmtllib model.mtl\no memcraft\n";
-    // Shift so the model's lowest corner sits at the origin.
+    // Shift so the model's lowest corner sits at the origin; say in the header
+    // where that corner was in the export box, so the pieces of a split can be
+    // put back together (scripts/print_open.py does).
     let min = [0, 1, 2].map(|a| s.vertices.iter().map(|v| v[a]).min().unwrap_or(0));
+    let [ox, oy, oz] = min.map(|v| (v - 1) as f32 * mm_per_cell);
+    o += "# MemCraft print export. Units: millimetres.\n";
+    writeln!(o, "# offset_mm {ox:.4} {oy:.4} {oz:.4}").unwrap();
+    o += "mtllib model.mtl\no memcraft\n";
     for v in &s.vertices {
         let [x, y, z] = [0, 1, 2].map(|a| (v[a] - min[a]) as f32 * mm_per_cell);
         writeln!(o, "v {x:.4} {y:.4} {z:.4}").unwrap();
