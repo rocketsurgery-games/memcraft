@@ -1,6 +1,7 @@
 //! Exports a box of the world as one sealed, textured solid for full-colour 3D
-//! printing: `model.obj`, `model.mtl` and `atlas.png`, zipped together, in
-//! millimetres.
+//! printing, in millimetres, in two forms of the same model: `OUT.zip`
+//! (`model.obj`, `model.mtl` and `atlas.png`) and `OUT.3mf` (3MF with the
+//! texture embedded, z up).
 //!
 //! ```sh
 //! S=crates/memcraft-viewer/assets/skins
@@ -1164,11 +1165,9 @@ fn obj(s: &Surface, mm_per_cell: f32, atlas: &PrintAtlas, scale: usize) -> Strin
         let [x, y, z] = [0, 1, 2].map(|a| (v[a] - min[a]) as f32 * mm_per_half);
         writeln!(o, "v {x:.4} {y:.4} {z:.4}").unwrap();
     }
-    for &(pi, u, v) in &s.uvs {
-        let [ox, oy] = atlas.origins[pi].map(|c| c as f32);
-        // Texels to atlas pixels; OBJ's v runs upwards.
-        let (px, py) = (f64::from(ox) + u * scale as f64, f64::from(oy) + v * scale as f64);
-        writeln!(o, "vt {:.7} {:.7}", px / atlas.w as f64, 1.0 - py / atlas.h as f64).unwrap();
+    for &uv in &s.uvs {
+        let (u, v) = atlas_uv(uv, atlas, scale);
+        writeln!(o, "vt {u:.7} {v:.7}").unwrap();
     }
     o += "usemtl atlas\ns off\n";
     for f in &s.faces {
@@ -1179,6 +1178,67 @@ fn obj(s: &Surface, mm_per_cell: f32, atlas: &PrintAtlas, scale: usize) -> Strin
         o += "\n";
     }
     o
+}
+
+/// A texture corner `(paint, u, v)` in texels as atlas coordinates, `(0, 0)`
+/// at the image's lower left as both OBJ and 3MF have it.
+fn atlas_uv((pi, u, v): (usize, f64, f64), atlas: &PrintAtlas, scale: usize) -> (f64, f64) {
+    let [ox, oy] = atlas.origins[pi].map(|c| c as f64);
+    let (px, py) = (ox + u * scale as f64, oy + v * scale as f64);
+    (px / atlas.w as f64, 1.0 - py / atlas.h as f64)
+}
+
+/// The same surface as a 3MF package (the 3MF Consortium's format, with its
+/// Materials extension for the texture): one mesh object in millimetres,
+/// z up as 3MF's build platform has it, every triangle textured from the
+/// atlas with nearest-neighbour filtering. Quads become two triangles.
+fn threemf(s: &Surface, mm_per_cell: f32, atlas: &PrintAtlas, scale: usize, png: &[u8]) -> Result<Vec<u8>, String> {
+    // OBJ's (x, y up, z) to 3MF's (x, -z, y up): a rotation, so triangles
+    // keep their winding. Then shifted to sit on the platform at the origin.
+    let turned: Vec<[i32; 3]> = s.vertices.iter().map(|v| [v[0], -v[2], v[1]]).collect();
+    let min = [0, 1, 2].map(|a| turned.iter().map(|v| v[a]).min().unwrap_or(0));
+    let mm_per_half = f64::from(mm_per_cell) / 2.0;
+    let mut m = String::new();
+    m += "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+    m += "<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:m=\"http://schemas.microsoft.com/3dmanufacturing/material/2015/02\">\n";
+    m += " <metadata name=\"Title\">MemCraft print export</metadata>\n <resources>\n";
+    m += "  <m:texture2d id=\"1\" path=\"/3D/Textures/atlas.png\" contenttype=\"image/png\" tilestyleu=\"clamp\" tilestylev=\"clamp\" filter=\"nearest\"/>\n";
+    m += "  <m:texture2dgroup id=\"2\" texid=\"1\">\n";
+    for &uv in &s.uvs {
+        let (u, v) = atlas_uv(uv, atlas, scale);
+        writeln!(m, "   <m:tex2coord u=\"{u:.7}\" v=\"{v:.7}\"/>").unwrap();
+    }
+    m += "  </m:texture2dgroup>\n  <object id=\"3\" type=\"model\" name=\"memcraft\" pid=\"2\" pindex=\"0\">\n   <mesh>\n    <vertices>\n";
+    for v in &turned {
+        let [x, y, z] = [0, 1, 2].map(|a| f64::from(v[a] - min[a]) * mm_per_half);
+        writeln!(m, "     <vertex x=\"{x:.4}\" y=\"{y:.4}\" z=\"{z:.4}\"/>").unwrap();
+    }
+    m += "    </vertices>\n    <triangles>\n";
+    for f in &s.faces {
+        for k in 1..f.len() - 1 {
+            let [a, b, c] = [f[0], f[k], f[k + 1]];
+            writeln!(m, "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" pid=\"2\" p1=\"{}\" p2=\"{}\" p3=\"{}\"/>", a.0, b.0, c.0, a.1, b.1, c.1).unwrap();
+        }
+    }
+    m += "    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build>\n  <item objectid=\"3\"/>\n </build>\n</model>\n";
+
+    const TYPES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/><Default Extension=\"png\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodeltexture\"/></Types>\n";
+    const RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>\n";
+    const MODEL_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/Textures/atlas.png\" Id=\"rel1\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dtexture\"/></Relationships>\n";
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let parts: [(&str, &[u8]); 5] = [
+        ("[Content_Types].xml", TYPES.as_bytes()),
+        ("_rels/.rels", RELS.as_bytes()),
+        ("3D/3dmodel.model", m.as_bytes()),
+        ("3D/_rels/3dmodel.model.rels", MODEL_RELS.as_bytes()),
+        ("3D/Textures/atlas.png", png),
+    ];
+    for (name, bytes) in parts {
+        zip.start_file(name, deflate).map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
 const MTL: &str = "newmtl atlas\nKa 1.000 1.000 1.000\nKd 1.000 1.000 1.000\nKs 0.000 0.000 0.000\nNs 0\nd 1.0\nillum 1\nmap_Kd atlas.png\n";
@@ -1337,6 +1397,9 @@ fn write_piece(piece: &Piece, materials: &Materials, figures: &Figures, opts: &O
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     std::fs::write(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mf_path = path.with_extension("3mf");
+    let mf = threemf(&s, mm_per_cell, &atlas, opts.scale, &png)?;
+    std::fs::write(&mf_path, &mf).map_err(|e| format!("{}: {e}", mf_path.display()))?;
 
     let extent = [0, 1, 2].map(|a| {
         let (min, max) = s.vertices.iter().fold((i32::MAX, i32::MIN), |(lo, hi), v| (lo.min(v[a]), hi.max(v[a])));
@@ -1363,7 +1426,7 @@ fn write_piece(piece: &Piece, materials: &Materials, figures: &Figures, opts: &O
         writeln!(r, "[{}] walls under {MIN_WALL_MM} mm, in cells: {}", piece.name, list.join(", ")).unwrap();
     }
     writeln!(r, "[{}] size: {:.1} x {:.1} x {:.1} mm (x, y up, z), volume {volume:.0} cm3", piece.name, extent[0], extent[1], extent[2]).unwrap();
-    writeln!(r, "[{}] wrote {} ({:.1} MB)", piece.name, path.display(), bytes.len() as f64 / 1e6).unwrap();
+    writeln!(r, "[{}] wrote {} ({:.1} MB) and {} ({:.1} MB)", piece.name, path.display(), bytes.len() as f64 / 1e6, mf_path.display(), mf.len() as f64 / 1e6).unwrap();
     Ok(r)
 }
 
@@ -1652,6 +1715,30 @@ mod tests {
         // Merging: far fewer faces than exposed cell faces.
         let exposed = grid.points().filter(|&p| grid.get(p) != 0).map(|p| FACES.iter().filter(|f| grid.get(add(p, f.0)) == 0).count()).sum::<usize>();
         assert!(s.faces.len() * 10 < exposed, "{} faces for {exposed} cell faces", s.faces.len());
+    }
+
+    #[test]
+    fn the_3mf_package_holds_every_triangle_textured() {
+        let world = World::open_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../worlds/My World")).unwrap();
+        let mut materials = Materials::default();
+        let mut grid = fill(&world, [59, 69, 94], [61, 71, 96], 4, &mut materials);
+        seal(&mut grid);
+        keep_largest(&mut grid);
+        let s = surface(&grid, &materials, &Figures::default(), None);
+        let atlas = print_atlas(&s.paints, &[], 2, 1.0);
+        let png = png(&atlas.rgba, atlas.w, atlas.h).unwrap();
+        let bytes = threemf(&s, 0.5, &atlas, 2, &png).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        for part in ["[Content_Types].xml", "_rels/.rels", "3D/_rels/3dmodel.model.rels", "3D/Textures/atlas.png"] {
+            assert!(zip.by_name(part).is_ok(), "{part}");
+        }
+        let mut model = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("3D/3dmodel.model").unwrap(), &mut model).unwrap();
+        assert!(model.contains("unit=\"millimeter\"") && model.contains("filter=\"nearest\""));
+        let triangles: usize = s.faces.iter().map(|f| f.len() - 2).sum();
+        assert_eq!(model.matches("<triangle ").count(), triangles);
+        assert_eq!(model.matches("pid=\"2\" p1=").count(), triangles, "every triangle textured");
+        assert_eq!(model.matches("<m:tex2coord ").count(), s.uvs.len());
     }
 
     /// Six times the signed volume enclosed by the faces, in half cells cubed.

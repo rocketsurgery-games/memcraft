@@ -5,7 +5,8 @@ The QR code on the bottom carries the instance's share link (`scripts/share_url.
 The files for the full-colour print of the treehouse, from `print-export`
 (command in the top-level README, "Export a piece of the world for 3D printing").
 
-- `treehouse-lower.zip`, `treehouse-upper.zip`: what to upload; each holds
+- `treehouse-lower.3mf`, `treehouse-upper.3mf`: what to upload (3MF, texture
+  embedded, mm, z up). The `.zip` files are the same model as OBJ; each holds
   `model.obj`, `model.mtl` and `atlas.png`, in millimetres.
 - `ORDER-NOTES.txt`: what to write in the order notes.
 - No `.blend` is kept: make one with both pieces stacked in place (textures

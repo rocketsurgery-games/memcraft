@@ -64,7 +64,7 @@ The endpoints are `GET /api/world` (the probe: `{"name": ...}`), `GET /api/world
 
 ## Export a piece of the world for 3D printing
 
-`print-export` turns a box of the world into one sealed, textured solid for full-colour printing (OBJ + MTL + PNG, zipped, in millimetres), optionally with player figures standing in it, cut in two with a peg joint, and a QR code printed in colour on the bottom. `scripts/print_check.py` re-imports a zip in Blender the way a print shop would, checks that it is closed and in one piece, reports its size, and renders a preview. F3 in the viewer shows the block coordinates to use.
+`print-export` turns a box of the world into one sealed, textured solid for full-colour printing (in millimetres, both as a zipped OBJ + MTL + PNG and as a 3MF with the texture embedded), optionally with player figures standing in it, cut in two with a peg joint, and a QR code printed in colour on the bottom. `scripts/print_check.py` re-imports a zip in Blender the way a print shop would, checks that it is closed and in one piece, reports its size, and renders a preview. F3 in the viewer shows the block coordinates to use.
 
 ```sh
 S=crates/memcraft-viewer/assets/skins
