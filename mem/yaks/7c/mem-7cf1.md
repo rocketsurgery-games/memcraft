@@ -87,3 +87,13 @@ Order files in `out/order/` (local only): `treehouse-lower.zip`, `treehouse-uppe
 - QR: version 3, 29 x 29 modules of 1.5 mm, 55.5 mm square. `zbarimg` decodes the exact share URL from the underside render.
 - Lower: 96 x 204 x 96 mm, 406 cm3. Upper: 80 x 96 x 88 mm, 142 cm3. Blender reports both as one closed part each, with 4K-scale textures set to Closest.
 - Still to do before ordering: publish a page at `j15r.com/memcraft` (currently 404).
+
+#### 2026-12-19T19:42:55Z
+
+*print-export*
+
+The share token is now committed (Joel: it names the instance and doesn't need to be secret, since sign-in will guard it).
+
+- URL: `https://j15r.com/memcraft/#s=66u5-X4s2pIpHenIt2TiQQ`
+- Token: `66u5-X4s2pIpHenIt2TiQQ`, in [share-token.txt](../share-token.txt) (fingerprint `a129885b2014`).
+- The order files are in [prints/treehouse](../prints/treehouse): both zips, `ORDER-NOTES.txt`, the assembled `treehouse.blend` and the renders. The committed underside render decodes to the URL above.
