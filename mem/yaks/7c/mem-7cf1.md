@@ -13,7 +13,7 @@ Export a box of the world as a full-colour 3D print for JLC3DP: OBJ + MTL + PNG,
 
 ## Where things are
 
-- Current files to order: [prints/treehouse](code:prints/treehouse) (zips, order notes, assembled `.blend`, renders; its `README.md` lists them).
+- Current files to order: [prints/treehouse](../prints/treehouse) (zips, order notes, assembled `.blend`, renders; its `README.md` lists them).
 - Exporter: [print-export.rs](../crates/memcraft-viewer/src/bin/print-export.rs)
 - Blender check, preview and underside render: [scripts/print_check.py](../scripts/print_check.py)
 - Assemble pieces into one scene: [scripts/print_open.py](../scripts/print_open.py)
