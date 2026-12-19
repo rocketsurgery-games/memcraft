@@ -1,0 +1,63 @@
+---
+id: mem-7cf1
+title: Export the world as a full-colour 3D print
+status: shaving
+type: feature
+priority: 2
+created: '2026-12-19T17:48:41Z'
+tags:
+- print
+---
+
+Export a box of the world as a full-colour 3D print for JLC3DP: OBJ + MTL + PNG, zipped, in millimetres. The first print is the treehouse, with Steve and Mem standing on the deck and a QR code for `https://j15r.com/memcraft` on the bottom.
+
+## Where things are
+
+- Current files to order: [prints/treehouse](../prints/treehouse) (zips, order notes, assembled `.blend`, renders; its `README.md` lists them).
+- Exporter: [print-export.rs](../crates/memcraft-viewer/src/bin/print-export.rs)
+- Blender check, preview and underside render: [scripts/print_check.py](../scripts/print_check.py)
+- Assemble pieces into one scene: [scripts/print_open.py](../scripts/print_open.py)
+- How to run it: the top-level `README.md`, "Export a piece of the world for 3D printing".
+
+## Current export
+
+```sh
+S=crates/memcraft-viewer/assets/skins
+cargo run --release -p memcraft-viewer --bin print-export -- --mm-per-block 8 \
+  --figure $S/steve.png@64,95,103 --figure $S/mem.png@65,95,103,s,legs=8 \
+  --split-y 94 --qr https://j15r.com/memcraft --qr-size 0.5 --scale 32 \
+  59,69,94 70,105,105 out/treehouse.zip
+```
+
+- 8 mm per block, cut below the y=94 deck into two pieces joined by a 4 mm peg in a 5 mm socket.
+- Lower: 96 x 204 x 96 mm, 406 cm3. Upper: 80 x 96 x 88 mm, 142 cm3.
+- Both are one closed piece in Blender; textures set to Closest.
+
+## Open
+
+- [ ] Order: upload both zips with `ORDER-NOTES.txt`; ask for a preview if review finds problems.
+- [ ] Brightness: maybe re-export with `--gain 1.1`, since resin prints come out darker.
+- [ ] If the upload is too large (OBJs 31 MB and 12 MB unzipped), merge coplanar faces of the same texel.
+- [ ] Copy `prints/treehouse` again after any re-export.
+
+#### 2026-12-19T17:48:47Z
+
+*print-export · kind: move · from: hairy · to: shaving · thread: ksQQWVBqr6aBSb6UN5q9vqR9EpLOALLdjJIBxBCA0aLJyrhJPreUvVwLftHG*
+
+moved: hairy -> shaving
+
+#### 2026-12-19T17:48:47Z
+
+*print-export*
+
+Progress so far, all on `main` and pushed (`b195cf9..6d7476b`):
+
+- `29958d1`: `print-export` (sealed, textured solid; figures from skins; split with peg), `scripts/print_check.py`, Steve and Mem skins.
+- `06a1ff8`: `--qr` prints a QR code in colour on the flat bottom.
+- `ea9fb58`: pieces record their offset; `scripts/print_open.py` assembles them in Blender.
+- `737709a`: `--qr-size` (now 0.5, 49.5 mm), a check for walls under 2 mm, and an underside render that `zbarimg` reads.
+- `6d7476b`: the files to order in [prints/treehouse](../prints/treehouse).
+
+Checks: 183 viewer and 26 exporter tests pass; Blender reports both pieces closed and single; `zbarimg` decodes the QR from the underside render. Not yet checked on a real print.
+
+Next: Joel places the order.
