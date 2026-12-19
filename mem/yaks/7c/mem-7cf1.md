@@ -97,3 +97,14 @@ The share token is now committed (Joel: it names the instance and doesn't need t
 - URL: `https://j15r.com/memcraft/#s=66u5-X4s2pIpHenIt2TiQQ`
 - Token: `66u5-X4s2pIpHenIt2TiQQ`, in [share-token.txt](../share-token.txt) (fingerprint `a129885b2014`).
 - The order files are in [prints/treehouse](../prints/treehouse): both zips, `ORDER-NOTES.txt`, the assembled `treehouse.blend` and the renders. The committed underside render decodes to the URL above.
+
+#### 2026-12-19T22:17:46Z
+
+*print-export · commit: 036524d*
+
+The meshes are now merged (`036524d`). Each exposed cell face used to be its own quad. Now the exporter merges cell faces into greedy rectangles wherever they share a plane and one continuous stretch of texture. Neighbouring corners are added on shared edges, so there are no T-junctions.
+
+- Lower: 413,768 quads → 9,318 faces; zip 6.5 MB → 0.1 MB. Upper: 159,112 → 3,269 faces; zip 2.5 MB → 0.05 MB.
+- Checked on the exported zips in Python: 0 bad edges, 0 degenerate triangles, volumes unchanged (406.3 and 142.1 cm3). OpenCV decodes the share URL from a rasterized underside.
+- New unit test: merged top faces keep every cell on its original texel. All 27 exporter tests pass.
+- Not yet run: Blender's `print_check.py` on these zips (no Blender on the laptop). The `.blend` of the old mesh was dropped from `prints/treehouse`; `scripts/print_open.py` makes a new one.
