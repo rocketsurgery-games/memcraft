@@ -1,0 +1,16 @@
+MemCraft treehouse: two parts, full-colour resin, glued after printing
+
+Files (each a zip of model.obj + model.mtl + atlas.png):
+  treehouse-lower.zip   96.0 x 204.0 x 96.0 mm (x, height, z), 406 cm3
+  treehouse-upper.zip   80.0 x  96.0 x 88.0 mm (x, height, z), 142 cm3
+
+Notes for the order form:
+  - Units: mm. Print at 100%, no rescaling.
+  - Full-colour printing, using the texture (atlas.png); the colours are
+    texture-mapped, not per-vertex.
+  - Both are solid, closed, single-shell meshes (checked in Blender).
+  - The lower part has a QR code printed on its bottom face. Please keep
+    that face clean (no supports or marks there if possible).
+  - The parts join with a 4 mm square peg on top of the lower part into a
+    5 mm socket in the upper part; we will glue them ourselves.
+  - If the review finds any problem, please send a preview before printing.
