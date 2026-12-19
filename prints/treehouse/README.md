@@ -8,7 +8,9 @@ The files for the full-colour print of the treehouse, from `print-export`
 - `treehouse-lower.zip`, `treehouse-upper.zip`: what to upload; each holds
   `model.obj`, `model.mtl` and `atlas.png`, in millimetres.
 - `ORDER-NOTES.txt`: what to write in the order notes.
-- `treehouse.blend`: both pieces stacked in place, textures packed, units mm.
-  Press Z → Material Preview to see the colours, Home to frame.
-- `*.preview.png`, `treehouse-lower.bottom.png`: renders from `scripts/print_check.py`;
-  the bottom one carries the QR code (`zbarimg` reads it).
+- No `.blend` is kept: make one with both pieces stacked in place (textures
+  packed, units mm) by `blender --python scripts/print_open.py --
+  prints/treehouse/treehouse-lower.zip prints/treehouse/treehouse-upper.zip`.
+- `*.preview.png`, `treehouse-lower.bottom.png`: renders of the pieces; the
+  bottom one is the underside with the QR code, straight on.
+  `scripts/print_check.py` makes them (the bottom as `.bottom.png`).

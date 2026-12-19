@@ -34,10 +34,13 @@
 //!   hollow anyway;
 //! - only the largest connected piece is kept, so nothing floats.
 //!
-//! Each exposed cell face becomes one quad over shared vertices, so the mesh
-//! is closed by construction. Its texture is the texel of the block's face
-//! texture it shows, on an atlas holding each used texture once, enlarged with
-//! nearest-neighbour and made fully opaque. Biome tints are already baked into
+//! The exposed cell faces are merged into as few rectangles as keep every
+//! cell on its texel: one per run of a block face, skin patch or QR code that
+//! maps onto one stretch of its picture, so a full block face is one face, not
+//! 256. Corners of neighbouring rectangles are put on the edges they touch, so
+//! the mesh stays closed with shared vertices and no T-junctions. The texture
+//! is an atlas holding each used texture once, enlarged with nearest-neighbour
+//! and made fully opaque. Biome tints are already baked into
 //! the viewer's atlas; no lighting is.
 
 #[allow(dead_code)]
@@ -539,16 +542,21 @@ impl QrPatch {
 
     /// The texel `(x, y)` of the picture the bottom face of cell `p` shows,
     /// if it is under the code.
+    #[cfg(test)]
     fn texel(&self, p: [i32; 3]) -> Option<(u8, u8)> {
+        self.cell(p).map(|(dx, dz)| ((dx / self.module) as u8, (dz / self.module) as u8))
+    }
+
+    /// Where cell `p` sits under the code, in cells from the picture's
+    /// top-left corner `(x right, y down)`, if it is under it: texel
+    /// `cell / module`.
+    fn cell(&self, p: [i32; 3]) -> Option<(i32, i32)> {
         if p[1] != self.row {
             return None;
         }
         let n = (self.size + 2 * QUIET) as i32 * self.module;
         let (dx, dz) = (p[0] - self.origin[0], self.origin[1] - p[2]);
-        if !(0..n).contains(&dx) || !(0..n).contains(&dz) {
-            return None;
-        }
-        Some(((dx / self.module) as u8, (dz / self.module) as u8))
+        ((0..n).contains(&dx) && (0..n).contains(&dz)).then_some((dx, dz))
     }
 }
 
@@ -780,22 +788,71 @@ fn part_texel(part: &Part, turns: usize, bx: [i32; 6], p: [i32; 3], world_face: 
     }
 }
 
-/// The surface: vertex positions in cells, texture corners as `(paint index,
-/// u, v)` in quarter texels, and quads as four `(vertex, texture corner)`
-/// index pairs, counter-clockwise seen from outside.
+/// The surface: vertex positions in half cells, texture corners as `(paint
+/// index, u, v)` in texels, and faces as `(vertex, texture corner)` index
+/// lists, counter-clockwise seen from outside. A face is a quad, or a
+/// triangle of a fan around a rectangle's centre (see [`surface`]).
 #[derive(Default)]
 struct Surface {
     vertices: Vec<[i32; 3]>,
-    uvs: Vec<(usize, i32, i32)>,
-    quads: Vec<[(u32, u32); 4]>,
+    uvs: Vec<(usize, f64, f64)>,
+    faces: Vec<Vec<(u32, u32)>>,
     paints: Vec<Paint>,
 }
 
+/// Cell faces that can merge: one plane (`face`, and `depth`, the plane's
+/// coordinate on the face's axis, in cells), one paint, and one affine
+/// texture mapping `uv = c + a * (pa, pb)` from the plane's two axes, in
+/// `1/div` texels per cell.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct FaceKey {
+    face: usize,
+    depth: i32,
+    paint: usize,
+    a: [i32; 4],
+    c: [i64; 2],
+}
+
+impl FaceKey {
+    /// The face's axis and the plane's two axes, `(n, pa, pb)`, picked so
+    /// that `pa x pb = +n`.
+    fn axes(&self) -> (usize, usize, usize) {
+        let n = FACES[self.face].0.iter().position(|&d| d != 0).unwrap();
+        (n, (n + 1) % 3, (n + 2) % 3)
+    }
+
+    fn outward(&self) -> bool {
+        FACES[self.face].0.iter().sum::<i32>() > 0
+    }
+
+    /// The point at plane coordinates `(pa, pb)` cells, in half cells.
+    fn point(&self, pa: i32, pb: i32) -> [i32; 3] {
+        let (n, ia, ib) = self.axes();
+        let mut v = [0; 3];
+        (v[n], v[ia], v[ib]) = (2 * self.depth, 2 * pa, 2 * pb);
+        v
+    }
+}
+
+/// How far texture corners are pulled in from a face's edge, in texels, so
+/// sampling never strays into the next texel or tile: half an atlas pixel at
+/// `--scale 32`, and too little to see.
+const UV_INSET: f64 = 1.0 / 64.0;
+
+/// Meshes the grid's outside. Exposed cell faces are merged into the fewest
+/// greedy rectangles that each lie in one plane and map onto one stretch of
+/// one picture: a block face whose texels all show is one rectangle, not
+/// 256. Wherever a rectangle's edge meets other rectangles' corners, those
+/// corners become points on the edge, so every edge is shared by exactly two
+/// faces (no T-junctions). A rectangle with only its four corners is a quad;
+/// one with more is a fan of triangles around its centre.
 fn surface(grid: &Grid, materials: &Materials, figures: &Figures, qr: Option<&QrPatch>) -> Surface {
     let mut s = Surface::default();
-    let mut vertex_index: HashMap<[i32; 3], u32> = HashMap::new();
-    let mut uv_index: HashMap<(usize, i32, i32), u32> = HashMap::new();
+    // Texture coordinates of cell corners are whole multiples of this part of
+    // a texel: a QR module spans `module` cells.
+    let div = qr.map_or(1, |q| q.module);
     let mut paint_index: HashMap<Paint, usize> = HashMap::new();
+    let mut groups: HashMap<FaceKey, Vec<[i32; 2]>> = HashMap::new();
     for p in grid.points() {
         let m = grid.get(p);
         if m == 0 {
@@ -809,52 +866,169 @@ fn surface(grid: &Grid, materials: &Materials, figures: &Figures, qr: Option<&Qr
                 continue;
             }
             let corner = |c: [f32; 3]| c.map(|v| v as u8);
-            // The texel the face shows, as its paint and the texel's corner
-            // `(u0, v0)` on it, in texels; plus each quad corner's texel corner.
-            let qr_texel = qr.and_then(|q| if face == 3 { q.texel(p) } else { None });
-            let (pt, tex) = match mat {
-                _ if qr_texel.is_some() => {
-                    let (x, y) = qr_texel.unwrap();
+            // The face's paint, and each of its corners' texture coordinate
+            // on it, in `1/div` texels.
+            let qr_cell = qr.and_then(|q| if face == 3 { q.cell(p) } else { None });
+            let (pt, tex): (Paint, [(i32, i32); 4]) = match mat {
+                _ if qr_cell.is_some() => {
+                    let (dx, dz) = qr_cell.unwrap();
                     // Seen from below with +x to the right, +z is up: u runs
-                    // with x, v against z.
-                    let tex = corners.map(|c| (x + c[0] as u8, y + 1 - c[2] as u8));
-                    (Paint::Image(qr.unwrap().image), tex)
+                    // with x, v against z; a module is `div` cells.
+                    (Paint::Image(qr.unwrap().image), corners.map(|c| (dx + c[0] as i32, dz + 1 - c[2] as i32)))
                 }
-                Mat::Block(id, data) => (paint((id, data), face), corners.map(|c| face_uv(face, [0, 1, 2].map(|a| local[a] + corner(c)[a])))),
+                Mat::Block(id, data) => {
+                    let tex = corners.map(|c| face_uv(face, [0, 1, 2].map(|a| local[a] + corner(c)[a])));
+                    (paint((id, data), face), tex.map(|(u, v)| (u as i32 * div, v as i32 * div)))
+                }
                 Mat::Part(i) => {
                     let part = &figures.parts[i];
                     let (x, y) = part_texel(part, figures.turns[i], figures.boxes[i], p, face);
-                    // One texel, whichever way the quad's corners run: the
+                    // One texel, whichever way the face's corners run: the
                     // corners pick its four edges by their order on the face.
                     let unit = corners.map(|c| face_uv(face, corner(c)));
                     let (umin, vmin) = (unit.iter().map(|t| t.0).min().unwrap(), unit.iter().map(|t| t.1).min().unwrap());
-                    let tex = unit.map(|(u, v)| (x as u8 + (u - umin), y as u8 + (v - vmin)));
+                    let tex = unit.map(|(u, v)| ((x + (u - umin) as usize) as i32 * div, (y + (v - vmin) as usize) as i32 * div));
                     (Paint::Image(part.figure), tex)
                 }
             };
-            let pi = *paint_index.entry(pt).or_insert_with(|| {
+            let paint = *paint_index.entry(pt).or_insert_with(|| {
                 s.paints.push(pt);
                 s.paints.len() - 1
             });
-            // Pulled a quarter texel in towards the texel's centre so sampling
-            // never strays into a neighbour.
-            let (u0, v0) = (tex.iter().map(|t| t.0).min().unwrap() as i32, tex.iter().map(|t| t.1).min().unwrap() as i32);
-            let mut quad = [(0, 0); 4];
+            // The mapping as `c + a * (pa, pb)`, from the corners at the
+            // cell's four plane offsets.
+            let mut key = FaceKey { face, depth: 0, paint, a: [0; 4], c: [0; 2] };
+            let (n, ia, ib) = key.axes();
+            key.depth = p[n] + i32::from(key.outward());
+            let mut at = [[(0, 0); 2]; 2];
             for (k, c) in corners.into_iter().enumerate() {
-                let v = add(p, corner(c).map(i32::from));
-                let vi = *vertex_index.entry(v).or_insert_with(|| {
-                    s.vertices.push(v);
-                    s.vertices.len() as u32 - 1
-                });
-                let quarter = |t: u8, t0: i32| if t as i32 == t0 { 4 * t0 + 1 } else { 4 * t0 + 3 };
-                let uv = (pi, quarter(tex[k].0, u0), quarter(tex[k].1, v0));
-                let ti = *uv_index.entry(uv).or_insert_with(|| {
-                    s.uvs.push(uv);
-                    s.uvs.len() as u32 - 1
-                });
-                quad[k] = (vi, ti);
+                let c = corner(c);
+                at[c[ia] as usize][c[ib] as usize] = tex[k];
             }
-            s.quads.push(quad);
+            let o = at[0][0];
+            key.a = [at[1][0].0 - o.0, at[0][1].0 - o.0, at[1][0].1 - o.1, at[0][1].1 - o.1];
+            let (pa, pb) = (i64::from(p[ia]), i64::from(p[ib]));
+            let a = key.a.map(i64::from);
+            key.c = [i64::from(o.0) - a[0] * pa - a[1] * pb, i64::from(o.1) - a[2] * pa - a[3] * pb];
+            groups.entry(key).or_default().push([p[ia], p[ib]]);
+        }
+    }
+
+    // Greedy rectangles `[a0, b0, a1, b1)` in each group, in a fixed order so
+    // the same model always gives the same file.
+    let mut groups: Vec<(FaceKey, Vec<[i32; 2]>)> = groups.into_iter().collect();
+    groups.sort_unstable_by_key(|g| g.0);
+    let mut rects: Vec<(FaceKey, [i32; 4])> = Vec::new();
+    for (key, mut cells) in groups {
+        cells.sort_unstable_by_key(|c| (c[1], c[0]));
+        let mut free: std::collections::HashSet<[i32; 2]> = cells.iter().copied().collect();
+        for c in cells {
+            if !free.contains(&c) {
+                continue;
+            }
+            let mut a1 = c[0] + 1;
+            while free.contains(&[a1, c[1]]) {
+                a1 += 1;
+            }
+            let mut b1 = c[1] + 1;
+            while (c[0]..a1).all(|a| free.contains(&[a, b1])) {
+                b1 += 1;
+            }
+            for b in c[1]..b1 {
+                for a in c[0]..a1 {
+                    free.remove(&[a, b]);
+                }
+            }
+            rects.push((key, [c[0], c[1], a1, b1]));
+        }
+    }
+
+    // Every rectangle corner, by the axis-aligned line it lies on: `(axis,
+    // the other two coordinates)` to the sorted coordinates along it.
+    let mut lines: HashMap<(usize, i32, i32), Vec<i32>> = HashMap::new();
+    for (key, r) in &rects {
+        for (pa, pb) in [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])] {
+            let v = key.point(pa, pb);
+            for ax in 0..3 {
+                lines.entry((ax, v[(ax + 1) % 3], v[(ax + 2) % 3])).or_default().push(v[ax]);
+            }
+        }
+    }
+    for l in lines.values_mut() {
+        l.sort_unstable();
+        l.dedup();
+    }
+
+    let mut vertex_index: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut uv_index: HashMap<(usize, u64, u64), u32> = HashMap::new();
+    for (key, r) in rects {
+        let (_, ia, ib) = key.axes();
+        // The boundary, counter-clockwise about +n: the corners, with every
+        // other rectangle's corner on an edge put in between.
+        let corners = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])].map(|(pa, pb)| key.point(pa, pb));
+        let mut ring: Vec<[i32; 3]> = Vec::new();
+        for k in 0..4 {
+            let (from, to) = (corners[k], corners[(k + 1) % 4]);
+            ring.push(from);
+            let ax = if from[ia] != to[ia] { ia } else { ib };
+            let (lo, hi) = (from[ax].min(to[ax]), from[ax].max(to[ax]));
+            if let Some(line) = lines.get(&(ax, from[(ax + 1) % 3], from[(ax + 2) % 3])) {
+                let inner = line.iter().copied().filter(|&t| lo < t && t < hi);
+                let mut between: Vec<[i32; 3]> = inner
+                    .map(|t| {
+                        let mut v = from;
+                        v[ax] = t;
+                        v
+                    })
+                    .collect();
+                if from[ax] > to[ax] {
+                    between.reverse();
+                }
+                ring.extend(between);
+            }
+        }
+        if !key.outward() {
+            ring.reverse();
+        }
+        // Texture coordinates by the rectangle's mapping, in texels. On the
+        // boundary they are pulled in by UV_INSET texels.
+        let d = f64::from(div);
+        let a = key.a.map(f64::from);
+        let inset = [UV_INSET * d / a[0].abs().max(a[2].abs()), UV_INSET * d / a[1].abs().max(a[3].abs())];
+        let (ca, cb) = (f64::from(r[0] + r[2]) / 2.0, f64::from(r[1] + r[3]) / 2.0);
+        let uv_at = |v: [i32; 3], pull: bool| -> (f64, f64) {
+            let (mut pa, mut pb) = (f64::from(v[ia]) / 2.0, f64::from(v[ib]) / 2.0);
+            if pull {
+                pa += inset[0] * (ca - pa).signum() * f64::from(u8::from(pa == f64::from(r[0]) || pa == f64::from(r[2])));
+                pb += inset[1] * (cb - pb).signum() * f64::from(u8::from(pb == f64::from(r[1]) || pb == f64::from(r[3])));
+            }
+            ((key.c[0] as f64 + a[0] * pa + a[1] * pb) / d, (key.c[1] as f64 + a[2] * pa + a[3] * pb) / d)
+        };
+        let mut index = |v: [i32; 3], uv: (f64, f64)| -> (u32, u32) {
+            let vi = *vertex_index.entry(v).or_insert_with(|| {
+                s.vertices.push(v);
+                s.vertices.len() as u32 - 1
+            });
+            let ti = *uv_index.entry((key.paint, uv.0.to_bits(), uv.1.to_bits())).or_insert_with(|| {
+                s.uvs.push((key.paint, uv.0, uv.1));
+                s.uvs.len() as u32 - 1
+            });
+            (vi, ti)
+        };
+        let ring: Vec<(u32, u32)> = ring.into_iter().map(|v| index(v, uv_at(v, true))).collect();
+        if ring.len() == 4 {
+            s.faces.push(ring);
+        } else {
+            let centre = key.point(0, 0);
+            let centre = {
+                let mut v = centre;
+                (v[ia], v[ib]) = (r[0] + r[2], r[1] + r[3]);
+                v
+            };
+            let c = index(centre, uv_at(centre, false));
+            for k in 0..ring.len() {
+                s.faces.push(vec![c, ring[k], ring[(k + 1) % ring.len()]]);
+            }
         }
     }
     s
@@ -979,25 +1153,27 @@ fn obj(s: &Surface, mm_per_cell: f32, atlas: &PrintAtlas, scale: usize) -> Strin
     // Shift so the model's lowest corner sits at the origin; say in the header
     // where that corner was in the export box, so the pieces of a split can be
     // put back together (scripts/print_open.py does).
+    // Vertices are in half cells.
+    let mm_per_half = mm_per_cell / 2.0;
     let min = [0, 1, 2].map(|a| s.vertices.iter().map(|v| v[a]).min().unwrap_or(0));
-    let [ox, oy, oz] = min.map(|v| (v - 1) as f32 * mm_per_cell);
+    let [ox, oy, oz] = min.map(|v| (v - 2) as f32 * mm_per_half);
     o += "# MemCraft print export. Units: millimetres.\n";
     writeln!(o, "# offset_mm {ox:.4} {oy:.4} {oz:.4}").unwrap();
     o += "mtllib model.mtl\no memcraft\n";
     for v in &s.vertices {
-        let [x, y, z] = [0, 1, 2].map(|a| (v[a] - min[a]) as f32 * mm_per_cell);
+        let [x, y, z] = [0, 1, 2].map(|a| (v[a] - min[a]) as f32 * mm_per_half);
         writeln!(o, "v {x:.4} {y:.4} {z:.4}").unwrap();
     }
     for &(pi, u, v) in &s.uvs {
         let [ox, oy] = atlas.origins[pi].map(|c| c as f32);
-        // Quarter texels to atlas pixels; OBJ's v runs upwards.
-        let (px, py) = (ox + u as f32 * scale as f32 / 4.0, oy + v as f32 * scale as f32 / 4.0);
-        writeln!(o, "vt {:.6} {:.6}", px / atlas.w as f32, 1.0 - py / atlas.h as f32).unwrap();
+        // Texels to atlas pixels; OBJ's v runs upwards.
+        let (px, py) = (f64::from(ox) + u * scale as f64, f64::from(oy) + v * scale as f64);
+        writeln!(o, "vt {:.7} {:.7}", px / atlas.w as f64, 1.0 - py / atlas.h as f64).unwrap();
     }
     o += "usemtl atlas\ns off\n";
-    for q in &s.quads {
+    for f in &s.faces {
         o += "f";
-        for (v, t) in q {
+        for (v, t) in f {
             write!(o, " {}/{}", v + 1, t + 1).unwrap();
         }
         o += "\n";
@@ -1164,12 +1340,13 @@ fn write_piece(piece: &Piece, materials: &Materials, figures: &Figures, opts: &O
 
     let extent = [0, 1, 2].map(|a| {
         let (min, max) = s.vertices.iter().fold((i32::MAX, i32::MIN), |(lo, hi), v| (lo.min(v[a]), hi.max(v[a])));
-        (max - min) as f32 * mm_per_cell
+        (max - min) as f32 * mm_per_cell / 2.0
     });
     let volume = piece.grid.cells.iter().filter(|&&c| c != 0).count() as f32 * mm_per_cell.powi(3) / 1000.0;
     let mut r = String::new();
     writeln!(r, "[{}] {}", piece.name, describe_removed(&piece.removed)).unwrap();
-    writeln!(r, "[{}] mesh: {} quads, {} vertices; atlas {} x {} px ({} block textures, {} skins)", piece.name, s.quads.len(), s.vertices.len(), atlas.w, atlas.h,
+    let quads = s.faces.iter().filter(|f| f.len() == 4).count();
+    writeln!(r, "[{}] mesh: {} faces ({quads} quads, {} triangles), {} vertices; atlas {} x {} px ({} block textures, {} skins)", piece.name, s.faces.len(), s.faces.len() - quads, s.vertices.len(), atlas.w, atlas.h,
         s.paints.iter().filter(|p| matches!(p, Paint::Tile(..))).count(), s.paints.iter().filter(|p| matches!(p, Paint::Image(_))).count()).unwrap();
     if let Some(q) = &qr {
         let cell_mm = opts.mm_per_block / N as f32;
@@ -1362,7 +1539,7 @@ mod tests {
         let (lower, upper, peg) = split(&grid, 1 + 2 * N, 0.5, 4).unwrap();
         for piece in [&lower, &upper] {
             let s = surface(&piece.grid, &materials, &Figures::default(), None);
-            assert!(!s.quads.is_empty());
+            assert!(!s.faces.is_empty());
             assert_closed(&s);
         }
         // The peg stands above the cut on the lower piece, inside the socket
@@ -1440,13 +1617,14 @@ mod tests {
         assert_eq!(filled(&g), 27);
     }
 
-    /// Every edge of the surface is shared by exactly two quads, once in each
-    /// direction: the mesh is closed and consistently wound.
+    /// Every edge of the surface is shared by exactly two faces, once in each
+    /// direction: the mesh is closed, consistently wound and has no
+    /// T-junctions.
     fn assert_closed(s: &Surface) {
         let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
-        for q in &s.quads {
-            for k in 0..4 {
-                let (a, b) = (q[k].0, q[(k + 1) % 4].0);
+        for f in &s.faces {
+            for k in 0..f.len() {
+                let (a, b) = (f[k].0, f[(k + 1) % f.len()].0);
                 *edges.entry((a, b)).or_default() += 1;
             }
         }
@@ -1466,20 +1644,73 @@ mod tests {
         seal(&mut grid);
         keep_largest(&mut grid);
         let s = surface(&grid, &materials, &Figures::default(), None);
-        assert!(!s.quads.is_empty());
+        assert!(!s.faces.is_empty());
         assert_closed(&s);
-        // Outward winding: the signed volume is positive.
-        let vol: i64 = s
-            .quads
+        // Outward winding: the signed volume (in half cells, so 8 per cell)
+        // is positive and matches the cells exactly.
+        assert_eq!(signed_volume6(&s), 6 * 8 * filled(&grid) as i64);
+        // Merging: far fewer faces than exposed cell faces.
+        let exposed = grid.points().filter(|&p| grid.get(p) != 0).map(|p| FACES.iter().filter(|f| grid.get(add(p, f.0)) == 0).count()).sum::<usize>();
+        assert!(s.faces.len() * 10 < exposed, "{} faces for {exposed} cell faces", s.faces.len());
+    }
+
+    /// Six times the signed volume enclosed by the faces, in half cells cubed.
+    fn signed_volume6(s: &Surface) -> i64 {
+        let tri = |a: [i64; 3], b: [i64; 3], c: [i64; 3]| a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        s.faces
             .iter()
-            .map(|q| {
-                let p = q.map(|(v, _)| s.vertices[v as usize].map(i64::from));
-                let tri = |a: [i64; 3], b: [i64; 3], c: [i64; 3]| {
-                    a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
-                };
-                tri(p[0], p[1], p[2]) + tri(p[0], p[2], p[3])
+            .map(|f| {
+                let p: Vec<[i64; 3]> = f.iter().map(|&(v, _)| s.vertices[v as usize].map(i64::from)).collect();
+                (1..p.len() - 1).map(|k| tri(p[0], p[k], p[k + 1])).sum::<i64>()
             })
-            .sum();
-        assert_eq!(vol, 6 * filled(&grid) as i64);
+            .sum()
+    }
+
+    /// A merged face shows the same texel at every cell as the cell faces it
+    /// replaced: the texture coordinate at each cell's centre, by the face's
+    /// own mapping, falls inside the texel that cell showed before merging.
+    #[test]
+    fn merged_faces_keep_every_cell_on_its_texel() {
+        let world = World::open_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../worlds/My World")).unwrap();
+        let mut materials = Materials::default();
+        let mut grid = fill(&world, [59, 69, 94], [62, 74, 97], 4, &mut materials);
+        seal(&mut grid);
+        fill_pockets(&mut grid);
+        seal(&mut grid);
+        keep_largest(&mut grid);
+        let s = surface(&grid, &materials, &Figures::default(), None);
+        // Each top face (+y, a constant y), as a polygon in (x, z) half cells
+        // with its texture coordinates; sample the cells it covers.
+        let mut checked = 0;
+        for f in s.faces.iter().filter(|f| f.len() == 4) {
+            let v: Vec<[i32; 3]> = f.iter().map(|&(vi, _)| s.vertices[vi as usize]).collect();
+            if !v.iter().all(|p| p[1] == v[0][1]) || v.iter().map(|p| p[0]).min() == v.iter().map(|p| p[0]).max() {
+                continue;
+            }
+            let (x0, x1) = (v.iter().map(|p| p[0]).min().unwrap() / 2, v.iter().map(|p| p[0]).max().unwrap() / 2);
+            let (z0, z1) = (v.iter().map(|p| p[2]).min().unwrap() / 2, v.iter().map(|p| p[2]).max().unwrap() / 2);
+            let y = v[0][1] / 2 - 1;
+            if grid.get([x0, y, z0]) == 0 {
+                continue; // a bottom face
+            }
+            // Bilinear in a rectangle is affine: interpolate from the corners.
+            let uv = |k: usize| s.uvs[f[k].1 as usize];
+            let corner = |x: i32, z: i32| (0..4).find(|&k| v[k][0] == 2 * x && v[k][2] == 2 * z).unwrap();
+            let (c00, c10, c01) = (uv(corner(x0, z0)), uv(corner(x1, z0)), uv(corner(x0, z1)));
+            for z in z0..z1 {
+                for x in x0..x1 {
+                    let (tx, tz) = (((x - x0) as f64 + 0.5) / (x1 - x0) as f64, ((z - z0) as f64 + 0.5) / (z1 - z0) as f64);
+                    let u = c00.1 + (c10.1 - c00.1) * tx + (c01.1 - c00.1) * tz;
+                    let w = c00.2 + (c10.2 - c00.2) * tx + (c01.2 - c00.2) * tz;
+                    let local = [x, y, z].map(|a| (a - 1).rem_euclid(N) as u8);
+                    // The cell's own texel on the top face: face_uv of its
+                    // min corner, moved half a texel to the centre.
+                    let (tu, tv) = face_uv(2, [local[0], local[1] + 1, local[2]]);
+                    assert!((u - (tu as f64 + 0.5)).abs() < 0.1 && (w - (tv as f64 + 0.5)).abs() < 0.1, "cell {x},{z}: uv {u},{w} vs texel {tu},{tv}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100, "checked {checked} cells");
     }
 }
