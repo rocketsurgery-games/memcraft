@@ -1,12 +1,11 @@
 # Treehouse print
 
-> [!NOTE]
-> These files are a public preview: their QR code reads plain `https://j15r.com/memcraft`. The files to order carry the instance's share link instead, so they stay out of git (the repo is public). Make them with the README command, which takes the link from `scripts/share_url.sh`.
+The QR code on the bottom carries the instance's share link (`scripts/share_url.sh`, token in `share-token.txt` at the repo root).
 
 The files for the full-colour print of the treehouse, from `print-export`
 (command in the top-level README, "Export a piece of the world for 3D printing").
 
-- `treehouse-lower.zip`, `treehouse-upper.zip`: the model; each holds
+- `treehouse-lower.zip`, `treehouse-upper.zip`: what to upload; each holds
   `model.obj`, `model.mtl` and `atlas.png`, in millimetres.
 - `ORDER-NOTES.txt`: what to write in the order notes.
 - `treehouse.blend`: both pieces stacked in place, textures packed, units mm.

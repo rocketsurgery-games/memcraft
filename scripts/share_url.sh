@@ -9,10 +9,10 @@
 # server, CDN logs or Referer headers, and a static page can serve it; the
 # page's script reads it from location.hash.
 #
-# It is kept in share-token.txt at the repo root, which git ignores: the repo
-# is public, so the token must never be committed (nor anything that carries
-# it, such as an export zip with it in the QR code). Back it up somewhere
-# safe; a printed model carries it for good.
+# It is kept in share-token.txt at the repo root, committed on purpose: the
+# link names the instance, and sign-in (planned) guards it, so it need not be
+# secret. A printed model carries it for good, so keep it stable; delete the
+# file to make a new one (and re-export anything that carries the old one).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 file="$root/share-token.txt"

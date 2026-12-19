@@ -1,5 +1,3 @@
 /target
 /out
-# The share token (scripts/share_url.sh): the repo is public.
-/share-token.txt
 /crates/memcraft-viewer/web/dist
