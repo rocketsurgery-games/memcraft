@@ -71,3 +71,19 @@ The QR code now carries the instance's share link (format in mem-1a09) instead o
 - Version 3 (29 x 29 modules), 1.5 mm modules, 55.5 mm square on the lower piece's base. `zbarimg` decodes the exact link from the underside render, and Blender still reports the lower piece as one closed part.
 - The order files in `out/order/` were refreshed with it. They stay out of git because the repo is public. [prints/treehouse](../prints/treehouse) is now a public preview with the plain URL.
 - Before ordering: `j15r.com/memcraft` currently returns 404.
+
+#### 2026-12-19T19:30:23Z
+
+*print-export · commit: 59a1243*
+
+Settled the share link for the print, and regenerated the order files from `59a1243`.
+
+- URL: `https://j15r.com/memcraft/#s=<token>`, where the token is the contents of `share-token.txt` at the root of the memcraft checkout on j15r (from `scripts/share_url.sh`).
+- Token fingerprint: `sha256(token)[:12] = a129885b2014`. Check it with `printf %s "$(cat share-token.txt)" | sha256sum | cut -c1-12`.
+- The token itself isn't in this note, because this farm is pushed to the public memcraft repo. Keep a backup copy somewhere private.
+
+Order files in `out/order/` (local only): `treehouse-lower.zip`, `treehouse-upper.zip`, `ORDER-NOTES.txt`, and `treehouse.blend` with both pieces assembled.
+
+- QR: version 3, 29 x 29 modules of 1.5 mm, 55.5 mm square. `zbarimg` decodes the exact share URL from the underside render.
+- Lower: 96 x 204 x 96 mm, 406 cm3. Upper: 80 x 96 x 88 mm, 142 cm3. Blender reports both as one closed part each, with 4K-scale textures set to Closest.
+- Still to do before ordering: publish a page at `j15r.com/memcraft` (currently 404).
