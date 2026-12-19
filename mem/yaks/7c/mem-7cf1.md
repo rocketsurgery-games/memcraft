@@ -108,3 +108,15 @@ The meshes are now merged (`036524d`). Each exposed cell face used to be its own
 - Checked on the exported zips in Python: 0 bad edges, 0 degenerate triangles, volumes unchanged (406.3 and 142.1 cm3). OpenCV decodes the share URL from a rasterized underside.
 - New unit test: merged top faces keep every cell on its original texel. All 27 exporter tests pass.
 - Not yet run: Blender's `print_check.py` on these zips (no Blender on the laptop). The `.blend` of the old mesh was dropped from `prints/treehouse`; `scripts/print_open.py` makes a new one.
+
+#### 2026-12-19T22:57:54Z
+
+*print-export · commit: 2905dd4*
+
+Added a 3MF export (`2905dd4`) so the model can go to Xometry and other US full-colour shops that don't take OBJ. Each piece now also comes out as `treehouse-<piece>.3mf`: the same mesh with the texture embedded (Materials extension, nearest filtering), in mm, Z-up.
+
+- lib3mf 2.5 reads both in strict mode with 0 warnings. Both are manifold and oriented and every triangle is textured. Lower 96 x 96 x 204 mm, 406.3 cm3; upper 80 x 88 x 96 mm, 142.1 cm3.
+- The QR code decodes from the underside the 3MF describes, and a front render shows the skins in place.
+- In [prints/treehouse](../prints/treehouse) along with order notes for both formats.
+
+US full-colour shortlist for a Christmas rush: Xometry (PolyJet, 3MF), Craftcloud (marketplace; US filter, express), Custom Color 3D in Chicago (HP 580 colour nylon, takes OBJ), 3DMakerWorld in Kansas (HP 580). Locally: PrintForm in Alpharetta (call about their full-colour sandstone printing).
