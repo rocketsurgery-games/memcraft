@@ -6,7 +6,8 @@
 //! S=crates/memcraft-viewer/assets/skins
 //! cargo run --release -p memcraft-viewer --bin print-export -- --mm-per-block 8 \
 //!     --figure $S/steve.png@64,95,103 --figure $S/mem.png@65,95,103,s,legs=8 \
-//!     --split-y 94 --qr https://j15r.com/memcraft 59,69,94 70,105,105 out/treehouse.zip
+//!     --split-y 94 --qr https://j15r.com/memcraft --qr-size 0.5 --scale 32 \
+//!     59,69,94 70,105,105 out/treehouse.zip
 //! blender -b --python scripts/print_check.py -- out/treehouse-upper.zip
 //! ```
 //!
@@ -14,7 +15,9 @@
 //! Options: `--world DIR` (default: the sample world), `--mm-per-block 10`,
 //! `--scale 16` (atlas pixels per texel), `--gain 1.0` (brightens the colours),
 //! `--figure` (a player built from a 64x64 classic skin, standing in a block),
-//! `--split-y` (two pieces joined by a peg). See [`USAGE`].
+//! `--split-y` (two pieces joined by a peg), `--qr TEXT` and `--qr-size F`
+//! (a QR code on the bottom, F of its width). Each piece's report ends with
+//! any walls under the 2 mm minimum. See [`USAGE`].
 //!
 //! Characters are boxes on the same texel grid, with the skin's outer layer
 //! painted onto the body (no floating shell); shorter ones get shorter legs
@@ -70,17 +73,19 @@ struct Options {
     figures: Vec<Figure>,
     split: Option<i32>,
     qr: Option<String>,
+    qr_size: f32,
 }
 
 const USAGE: &str = "usage: print-export [--world DIR] [--mm-per-block 10] [--scale 16] [--gain 1.0]
-                    [--figure SKIN.png@X,Y,Z[,FACING][,legs=N]]... [--split-y Y] [--qr TEXT]
+                    [--figure SKIN.png@X,Y,Z[,FACING][,legs=N]]... [--split-y Y] [--qr TEXT [--qr-size 1.0]]
                     X0,Y0,Z0 X1,Y1,Z1 OUT.zip
   --figure: a player standing in block X,Y,Z (feet on its floor), FACING one of
             s (+z, default), w (-x), n (-z), e (+x); legs=8 for a shorter one
   --split-y: cut into two pieces, blocks below Y and from Y up, joined by a peg
             in the middle of the cut; writes OUT-lower.zip and OUT-upper.zip
-  --qr: a QR code of TEXT (a URL) printed in colour on the bottom, as large
-            as the flat part of the bottom allows";
+  --qr: a QR code of TEXT (a URL) printed in colour on the bottom, centred
+  --qr-size: its width as a fraction of the bottom's, to the nearest whole
+            number of cells per module; 1.0 is as large as the bottom allows";
 
 /// Reads `SKIN.png@X,Y,Z[,FACING][,legs=N]`.
 fn parse_figure(s: &str) -> Result<Figure, String> {
@@ -113,7 +118,7 @@ fn parse_figure(s: &str) -> Result<Figure, String> {
 fn parse_args() -> Result<Options, String> {
     let mut world = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../worlds/My World"));
     let (mut mm_per_block, mut scale, mut gain) = (10.0, 16, 1.0);
-    let (mut figures, mut split, mut qr) = (Vec::new(), None, None);
+    let (mut figures, mut split, mut qr, mut qr_size) = (Vec::new(), None, None, 1.0);
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -125,6 +130,9 @@ fn parse_args() -> Result<Options, String> {
             "--gain" => gain = value()?.parse().map_err(|e| format!("--gain: {e}"))?,
             "--figure" => figures.push(parse_figure(&value()?)?),
             "--qr" => qr = Some(value()?),
+            "--qr-size" => {
+                qr_size = value()?.parse().ok().filter(|f: &f32| *f > 0.0 && *f <= 1.0).ok_or("--qr-size: expected a fraction in (0, 1]")?
+            }
             "--split-y" => split = Some(value()?.parse().map_err(|e| format!("--split-y: {e}"))?),
             _ => rest.push(a),
         }
@@ -142,7 +150,7 @@ fn parse_args() -> Result<Options, String> {
     {
         return Err(format!("--split-y {y} must be above the box's bottom ({}) and at most its top ({})", lo[1], hi[1]));
     }
-    Ok(Options { world, lo, hi, out: out.into(), mm_per_block, scale, gain, figures, split, qr })
+    Ok(Options { world, lo, hi, out: out.into(), mm_per_block, scale, gain, figures, split, qr, qr_size })
 }
 
 fn main() {
@@ -475,9 +483,11 @@ struct QrPatch {
 
 impl QrPatch {
     /// The smallest QR code of `text` (byte mode, error correction raised as
-    /// far as that size allows), as large as fits on a fully solid square of
-    /// the bottom row, centred on it.
-    fn place(grid: &Grid, text: &str, image: usize, cell_mm: f32) -> Result<QrPatch, String> {
+    /// far as that size allows), centred on the bottom row on a fully solid,
+    /// flat square. Its width is `fraction` of the bottom's narrower side,
+    /// rounded to a whole number of cells per module, and shrunk further if
+    /// the square there is not solid.
+    fn place(grid: &Grid, text: &str, image: usize, cell_mm: f32, fraction: f32) -> Result<QrPatch, String> {
         use qrcodegen::{QrCode, QrCodeEcc};
         let code = QrCode::encode_text(text, QrCodeEcc::Low).map_err(|_| format!("--qr {text:?}: too long for a QR code"))?;
         let size = code.size() as usize;
@@ -497,10 +507,12 @@ impl QrPatch {
             return Err("--qr: the piece has no bottom".into());
         }
         let span = (size + 2 * QUIET) as i32;
-        let biggest = ((hi[0] - lo[0] + 1).min(hi[1] - lo[1] + 1)) / span;
+        let width = (hi[0] - lo[0] + 1).min(hi[1] - lo[1] + 1);
+        let biggest = width / span;
+        let wanted = ((fraction * width as f32 / span as f32).round() as i32).min(biggest);
         // At least a millimetre per module, or phones will not read it.
-        let smallest = (1.0 / cell_mm).ceil() as i32;
-        for module in (smallest.max(1)..=biggest).rev() {
+        let smallest = ((1.0 / cell_mm).ceil() as i32).max(1);
+        for module in (smallest..=wanted.max(smallest)).rev() {
             let side = span * module;
             let x0 = (lo[0] + hi[0] + 1 - side) / 2;
             let z0 = (lo[1] + hi[1] + 1 - side) / 2;
@@ -1126,7 +1138,7 @@ fn write_piece(piece: &Piece, materials: &Materials, figures: &Figures, opts: &O
     let mut images: Vec<Image> = opts.figures.iter().map(|f| Image::of_skin(&f.skin)).collect();
     // The QR code goes on the bottom of the piece that has the model's floor.
     let qr = match &opts.qr {
-        Some(text) if piece.grid.rows.start == 1 => Some(QrPatch::place(&piece.grid, text, images.len(), opts.mm_per_block / N as f32)?),
+        Some(text) if piece.grid.rows.start == 1 => Some(QrPatch::place(&piece.grid, text, images.len(), opts.mm_per_block / N as f32, opts.qr_size)?),
         _ => None,
     };
     if let Some(q) = &qr {
@@ -1164,9 +1176,56 @@ fn write_piece(piece: &Piece, materials: &Materials, figures: &Figures, opts: &O
         writeln!(r, "[{}] QR code on the bottom: {:?}, {} x {} modules of {:.1} mm, {:.1} mm square with its quiet zone", piece.name, q.text, q.size, q.size,
             q.module as f32 * cell_mm, (q.size + 2 * QUIET) as f32 * q.module as f32 * cell_mm).unwrap();
     }
+    let min_cells = (MIN_WALL_MM / mm_per_cell).ceil() as i32;
+    let mut thin: Vec<(u16, usize)> = thin_cells(&piece.grid, min_cells).into_iter().collect();
+    thin.sort_by_key(|&(m, n)| (std::cmp::Reverse(n), m));
+    if thin.is_empty() {
+        writeln!(r, "[{}] walls: none under {MIN_WALL_MM} mm", piece.name).unwrap();
+    } else {
+        let list: Vec<String> = thin.iter().map(|&(m, n)| format!("{:?} {n}", materials.list[m as usize - 1])).collect();
+        writeln!(r, "[{}] walls under {MIN_WALL_MM} mm, in cells: {}", piece.name, list.join(", ")).unwrap();
+    }
     writeln!(r, "[{}] size: {:.1} x {:.1} x {:.1} mm (x, y up, z), volume {volume:.0} cm3", piece.name, extent[0], extent[1], extent[2]).unwrap();
     writeln!(r, "[{}] wrote {} ({:.1} MB)", piece.name, path.display(), bytes.len() as f64 / 1e6).unwrap();
     Ok(r)
+}
+
+/// Solid cells thinner than `min` cells along some axis: the run of solid
+/// cells through them along x, y or z is shorter than `min`. These are the
+/// walls under the shop's minimum. Returns them by material.
+fn thin_cells(grid: &Grid, min: i32) -> HashMap<u16, usize> {
+    let mut thin = vec![false; grid.cells.len()];
+    for axis in 0..3 {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        for a in 0..grid.size[u] {
+            for b in 0..grid.size[v] {
+                let at = |t: i32| {
+                    let mut p = [0; 3];
+                    (p[axis], p[u], p[v]) = (t, a, b);
+                    p
+                };
+                let mut t = 0;
+                while t < grid.size[axis] {
+                    if grid.get(at(t)) == 0 {
+                        t += 1;
+                        continue;
+                    }
+                    let start = t;
+                    while t < grid.size[axis] && grid.get(at(t)) != 0 {
+                        t += 1;
+                    }
+                    if t - start < min {
+                        (start..t).for_each(|s| thin[grid.index(at(s))] = true);
+                    }
+                }
+            }
+        }
+    }
+    let mut by_material = HashMap::new();
+    for (i, _) in thin.iter().enumerate().filter(|(_, t)| **t) {
+        *by_material.entry(grid.cells[i]).or_insert(0) += 1;
+    }
+    by_material
 }
 
 /// `out.zip` with `-name` before the extension.
@@ -1320,7 +1379,7 @@ mod tests {
         // A solid 40x40-cell slab, 2 cells thick, at 1 mm per cell.
         let cells: Vec<[i32; 3]> = (0..40 * 40 * 2).map(|i| [i % 40, i / 1600, i / 40 % 40]).collect();
         let g = grid_of(&cells, [40, 2, 40]);
-        let q = QrPatch::place(&g, "https://j15r.com/memcraft", 0, 1.0).unwrap();
+        let q = QrPatch::place(&g, "https://j15r.com/memcraft", 0, 1.0, 1.0).unwrap();
         assert_eq!(q.size, 25, "version 2 is the smallest that holds the URL");
         assert_eq!(q.module, 1, "33 modules with the quiet zone fit once in 40 cells");
         // Centred: the picture starts 3 cells in (40 - 33 = 7, floored half).
@@ -1330,7 +1389,23 @@ mod tests {
         assert_eq!(q.texel([1 + 10, 2, 1 + 10]), None, "only the bottom row");
         // At 0.5 mm per cell a 1 mm module needs 2 cells, 66 in all: refused
         // rather than printed too small to read.
-        assert!(QrPatch::place(&g, "https://j15r.com/memcraft", 0, 0.5).is_err());
+        assert!(QrPatch::place(&g, "https://j15r.com/memcraft", 0, 0.5, 1.0).is_err());
+    }
+
+    #[test]
+    fn the_qr_size_is_a_fraction_of_the_bottom_rounded_to_whole_cells() {
+        // A 200x200-cell slab: 33 modules fit 6 cells each at full size.
+        let cells: Vec<[i32; 3]> = (0..200 * 200 * 2).map(|i| [i % 200, i / 40000, i / 200 % 200]).collect();
+        let g = grid_of(&cells, [200, 2, 200]);
+        let url = "https://j15r.com/memcraft";
+        assert_eq!(QrPatch::place(&g, url, 0, 0.5, 1.0).unwrap().module, 6);
+        // Half of 200 is 100 cells, 3.03 per module: 3, 99 cells, centred on
+        // the slab's cells 1..=200 (the grid pads it by one).
+        let q = QrPatch::place(&g, url, 0, 0.5, 0.5).unwrap();
+        assert_eq!(q.module, 3);
+        assert_eq!(q.origin, [51, 51 + 99 - 1]);
+        // Too small to reach 1 mm modules: the smallest readable size instead.
+        assert_eq!(QrPatch::place(&g, url, 0, 0.5, 0.05).unwrap().module, 2);
     }
 
     #[test]

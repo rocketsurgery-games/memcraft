@@ -5,7 +5,9 @@
 Imports model.obj from the zip, sets its texture to Closest (sharp pixels),
 and reports: size in mm, whether the mesh is closed (no holes, no edges shared
 by more than two faces), how many separate pieces it has, and whether the
-texture loaded. Renders `<zip>.preview.png` next to the zip, and optionally
+texture loaded. Renders `<zip>.preview.png` next to the zip, plus
+`<zip>.bottom.png` (the underside seen straight on, flat-lit, where the QR
+code goes; `zbarimg` can read it), and optionally
 saves a .blend for hand edits. Exits non-zero if the mesh is not printable.
 """
 
@@ -137,6 +139,30 @@ def preview(obj, out):
         bpy.ops.render.render(write_still=True)
 
 
+def bottom(obj, out):
+    """The underside, orthographic and flat-lit (texture colours only), with
+    the model's +x to the right, as a phone held under it sees it."""
+    scene = bpy.context.scene
+    corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    lo = Vector([min(c[i] for c in corners) for i in range(3)])
+    hi = Vector([max(c[i] for c in corners) for i in range(3)])
+    cam_data = bpy.data.cameras.new("bottom")
+    cam_data.type = "ORTHO"
+    cam_data.ortho_scale = max(hi.x - lo.x, hi.y - lo.y) * 1.1
+    cam_data.clip_end = (hi.z - lo.z) * 4
+    cam = bpy.data.objects.new("bottom", cam_data)
+    scene.collection.objects.link(cam)
+    cam.location = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z - (hi.z - lo.z)))
+    cam.rotation_euler = Vector((0, 0, 1)).to_track_quat("-Z", "Y").to_euler()
+    scene.camera = cam
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.display.shading.light = "FLAT"
+    scene.display.shading.color_type = "TEXTURE"
+    scene.render.resolution_x, scene.render.resolution_y = 1000, 1000
+    scene.render.filepath = out
+    bpy.ops.render.render(write_still=True)
+
+
 def main():
     path, blend = args()
     with tempfile.TemporaryDirectory() as tmp:
@@ -175,6 +201,9 @@ def main():
         if blend:
             bpy.ops.wm.save_as_mainfile(filepath=blend)
             print(f"saved: {blend}")
+        out = os.path.splitext(path)[0] + ".bottom.png"
+        bottom(obj, out)
+        print(f"bottom: {out}")
     sys.exit(1 if problems else 0)
 
 
