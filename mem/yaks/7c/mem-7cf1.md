@@ -61,3 +61,13 @@ Progress so far, all on `main` and pushed (`b195cf9..6d7476b`):
 Checks: 183 viewer and 26 exporter tests pass; Blender reports both pieces closed and single; `zbarimg` decodes the QR from the underside render. Not yet checked on a real print.
 
 Next: Joel places the order.
+
+#### 2026-12-19T19:20:31Z
+
+*print-export*
+
+The QR code now carries the instance's share link (format in mem-1a09) instead of plain `https://j15r.com/memcraft`: `--qr "$(scripts/share_url.sh)"`.
+
+- Version 3 (29 x 29 modules), 1.5 mm modules, 55.5 mm square on the lower piece's base. `zbarimg` decodes the exact link from the underside render, and Blender still reports the lower piece as one closed part.
+- The order files in `out/order/` were refreshed with it. They stay out of git because the repo is public. [prints/treehouse](../prints/treehouse) is now a public preview with the plain URL.
+- Before ordering: `j15r.com/memcraft` currently returns 404.
