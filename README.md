@@ -70,11 +70,13 @@ The endpoints are `GET /api/world` (the probe: `{"name": ...}`), `GET /api/world
 S=crates/memcraft-viewer/assets/skins
 cargo run --release -p memcraft-viewer --bin print-export -- --mm-per-block 8 \
   --figure $S/steve.png@64,95,103 --figure $S/mem.png@65,95,103,s,legs=8 \
-  --split-y 94 --qr https://j15r.com/memcraft --qr-size 0.5 --scale 32 \
+  --split-y 94 --qr "$(scripts/share_url.sh)" --qr-size 0.5 --scale 32 \
   59,69,94 70,105,105 out/treehouse.zip
 blender -b --python scripts/print_check.py -- out/treehouse-lower.zip [--blend out/lower.blend]
 zbarimg out/treehouse-lower.bottom.png   # the QR code, read from a render of the underside
 ```
+
+The QR code carries this instance's share link, `https://j15r.com/memcraft/#s=<token>`. `scripts/share_url.sh` makes the token once (128 random bits, base64url) and keeps it in the git-ignored `share-token.txt`. This repo is public, so never commit the token or an export whose QR code carries it.
 
 ## Crates
 
