@@ -1,7 +1,7 @@
 ---
 id: mem-7cf1
 title: Export the world as a full-colour 3D print
-status: shaving
+status: shorn
 type: feature
 priority: 2
 created: '2026-12-19T17:48:41Z'
@@ -120,3 +120,15 @@ Added a 3MF export (`2905dd4`) so the model can go to Xometry and other US full-
 - In [prints/treehouse](../prints/treehouse) along with order notes for both formats.
 
 US full-colour shortlist for a Christmas rush: Xometry (PolyJet, 3MF), Craftcloud (marketplace; US filter, express), Custom Color 3D in Chicago (HP 580 colour nylon, takes OBJ), 3DMakerWorld in Kansas (HP 580). Locally: PrintForm in Alpharetta (call about their full-colour sandstone printing).
+
+#### 2026-12-22T18:45:04Z
+
+*Joel Webber · kind: move · from: shaving · to: shorn*
+
+moved: shaving -> shorn
+
+#### 2026-12-22T18:45:04Z
+
+*Joel Webber · kind: change*
+
+Have good output for now.
