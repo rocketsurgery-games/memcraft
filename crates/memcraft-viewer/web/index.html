@@ -4,6 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MemCraft</title>
+  <script>
+    // The page's files are relative to it, so it must be addressed as a
+    // directory: j15r.com/memcraft (a proxy serves the page there too) becomes
+    // j15r.com/memcraft/, keeping any ?cam= and #s=<share token>.
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
   <style>
     html, body { margin: 0; height: 100%; background: #87b8fa; overflow: hidden; }
     #memcraft { display: block; width: 100%; height: 100%; outline: none; }
