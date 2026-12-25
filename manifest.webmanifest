@@ -1,0 +1,10 @@
+{
+  "name": "MemCraft",
+  "short_name": "MemCraft",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#87b8fa",
+  "theme_color": "#87b8fa"
+}

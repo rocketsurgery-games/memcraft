@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- No pinch zoom: every touch belongs to the game. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <!-- An iPhone's browser cannot fill the screen; added to the home screen, the page can. -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <title>MemCraft</title>
+  <script>
+    // The page's files are relative to it, so it must be addressed as a
+    // directory: j15r.com/memcraft (a proxy serves the page there too) becomes
+    // j15r.com/memcraft/, keeping any ?cam= and #s=<share token>.
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <style>
+    html, body { margin: 0; height: 100%; background: #87b8fa; overflow: hidden; }
+    /* Touches go to the game: no scrolling, zooming, selecting, or the
+       long-press callout and magnifier (touch and hold breaks a block). */
+    html, body, #memcraft {
+      touch-action: none; user-select: none; -webkit-user-select: none;
+      -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    }
+    #memcraft { display: block; width: 100%; height: 100%; outline: none; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; font: 16px system-ui, sans-serif; color: #234; pointer-events: none; }
+    #problem { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); max-width: 90vw; box-sizing: border-box;
+      padding: 16px 20px; background: #fff; color: #222; border-radius: 10px; font: 15px system-ui, sans-serif; text-align: center;
+      user-select: text; -webkit-user-select: text; }
+    #problem[hidden] { display: none; }
+    #problem p { margin: 0 0 12px; overflow-wrap: anywhere; }
+    #problem button { font: inherit; padding: 8px 14px; margin: 0 4px; }
+  </style>
+</head>
+<body>
+  <canvas id="memcraft" tabindex="0"></canvas>
+  <div id="loading">Loading world…</div>
+  <div id="problem" hidden><p id="problem-text"></p><button id="dismiss">Dismiss</button><button id="reload">Reload the latest version</button></div>
+  <script>
+    // Which build this page belongs to: build.sh writes it here, and names the
+    // viewer's script and wasm with it (as ?v=), so a cached page always loads
+    // its own pair and a new page never gets old files. Hosts cache every file
+    // for minutes (GitHub Pages: 10), and a phone has no forced reload.
+    window.memcraftBuild = 'b470d7b-ad4b1c575b';
+    // Reloads past every cache: a new address for the page, the rest kept.
+    window.memcraftReload = () => {
+      const query = new URLSearchParams(location.search);
+      query.set('r', Date.now().toString(36));
+      location.replace(location.pathname + '?' + query + location.hash);
+    };
+    // Anything that goes wrong is shown, with that reload: a phone has no console.
+    // Bevy's event loop throws a control-flow "exception" once it takes over; it is not an error.
+    window.memcraftProblem = (e) => {
+      const text = String((e && (e.message || e.reason)) || e);
+      if (text.includes('Using exceptions for control flow')) return;
+      document.getElementById('problem-text').textContent = 'MemCraft hit a problem: ' + text;
+      document.getElementById('problem').hidden = false;
+    };
+    addEventListener('error', (e) => memcraftProblem(e.error || e.message));
+    addEventListener('unhandledrejection', (e) => memcraftProblem(e.reason));
+    document.getElementById('reload').addEventListener('click', () => memcraftReload());
+    document.getElementById('dismiss').addEventListener('click', () => { document.getElementById('problem').hidden = true; });
+
+    // The viewer's "playing" state is a pointer lock (see src/controls.rs), so
+    // Resume and pause ask the browser to lock and unlock the pointer. A touch
+    // screen has none, and Chrome refuses those calls outside a gesture, which
+    // web-sys does not catch. From the first touch the viewer is played by
+    // touch (its TouchMode), and the page answers them itself.
+    addEventListener('touchstart', () => {
+      document.getElementById('memcraft').requestPointerLock = () => Promise.resolve();
+      document.exitPointerLock = () => {};
+    }, { once: true, capture: true });
+
+    // Full screen needs a user gesture, and the start of a touch is not one:
+    // the viewer asks (on the frame after the touch began), and the page acts
+    // when the finger lifts.
+    let fullScreenWanted = false;
+    window.memcraftToggleFullScreen = () => { fullScreenWanted = true; };
+    addEventListener('pointerup', () => {
+      if (!fullScreenWanted) return;
+      fullScreenWanted = false;
+      // Older WebKit (iPads before Safari 16.4) has only the prefixed calls.
+      // Browsers without it at all (an iPhone's) never show the button.
+      const page = document.documentElement;
+      const [target, call] = (document.fullscreenElement || document.webkitFullscreenElement)
+        ? [document, document.exitFullscreen || document.webkitExitFullscreen]
+        : [page, page.requestFullscreen || page.webkitRequestFullscreen];
+      if (call) Promise.resolve(call.call(target)).catch(memcraftProblem);
+    }, true);
+  </script>
+  <script type="module">
+    const build = window.memcraftBuild;
+    const version = build.startsWith('__') ? '' : '?v=' + encodeURIComponent(build);
+    // Behind a world server (crates/memcraft-server) `api/world` answers: load
+    // its world instead of the embedded one, and Save posts to it (see
+    // src/server.rs, which reads `window.memcraftServer`). Anywhere else (GitHub
+    // Pages, any static server) the probe fails and the viewer is read-only:
+    // the embedded world, and a zip to download. Done here, before the viewer
+    // starts, as the viewer builds its world synchronously.
+    async function probeServer() {
+      try {
+        const probe = await fetch('api/world', { cache: 'no-store' });
+        // Some hosts answer every path with the page itself: it must be the JSON probe.
+        if (!probe.ok || !(probe.headers.get('content-type') || '').includes('json')) return;
+        const files = await fetch('api/world/files', { cache: 'no-store' });
+        if (!files.ok) throw new Error(`api/world/files: ${files.status}`);
+        window.memcraftServer = { files: await files.arrayBuffer() };
+      } catch (e) {
+        console.warn('the world server could not be used; showing the embedded world:', e);
+      }
+    }
+    async function start() {
+      await probeServer();
+      const { default: init } = await import('./memcraft-viewer.js' + version);
+      await init({ module_or_path: 'memcraft-viewer_bg.wasm' + version });
+    }
+    start().catch(memcraftProblem);
+    // Hide the loading notice once Bevy has started drawing.
+    const hide = () => document.getElementById('loading').remove();
+    new MutationObserver((_, o) => { o.disconnect(); hide(); })
+      .observe(document.getElementById('memcraft'), { attributes: true });
+  </script>
+</body>
+</html>
