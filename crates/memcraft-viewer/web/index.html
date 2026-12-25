@@ -28,13 +28,45 @@
     }
     #memcraft { display: block; width: 100%; height: 100%; outline: none; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; font: 16px system-ui, sans-serif; color: #234; pointer-events: none; }
+    #problem { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 90vw; box-sizing: border-box;
+      padding: 16px 20px; background: #fff; color: #222; border-radius: 10px; font: 15px system-ui, sans-serif; text-align: center;
+      user-select: text; -webkit-user-select: text; }
+    #problem[hidden] { display: none; }
+    #problem p { margin: 0 0 12px; overflow-wrap: anywhere; }
+    #problem button { font: inherit; padding: 8px 14px; }
   </style>
 </head>
 <body>
   <canvas id="memcraft" tabindex="0"></canvas>
   <div id="loading">Loading world…</div>
+  <div id="problem" hidden><p id="problem-text"></p><button id="reload">Reload the latest version</button></div>
+  <script>
+    // Which build this page belongs to: build.sh writes it here, and names the
+    // viewer's script and wasm with it (as ?v=), so a cached page always loads
+    // its own pair and a new page never gets old files. Hosts cache every file
+    // for minutes (GitHub Pages: 10), and a phone has no forced reload.
+    window.memcraftBuild = '__MEMCRAFT_BUILD__';
+    // Reloads past every cache: a new address for the page, the rest kept.
+    window.memcraftReload = () => {
+      const query = new URLSearchParams(location.search);
+      query.set('r', Date.now().toString(36));
+      location.replace(location.pathname + '?' + query + location.hash);
+    };
+    // Anything that goes wrong is shown, with that reload: a phone has no console.
+    // Bevy's event loop throws a control-flow "exception" once it takes over; it is not an error.
+    window.memcraftProblem = (e) => {
+      const text = String((e && (e.message || e.reason)) || e);
+      if (text.includes('Using exceptions for control flow')) return;
+      document.getElementById('problem-text').textContent = 'MemCraft hit a problem: ' + text;
+      document.getElementById('problem').hidden = false;
+    };
+    addEventListener('error', (e) => memcraftProblem(e.error || e.message));
+    addEventListener('unhandledrejection', (e) => memcraftProblem(e.reason));
+    document.getElementById('reload').addEventListener('click', () => memcraftReload());
+  </script>
   <script type="module">
-    import init from './memcraft-viewer.js';
+    const build = window.memcraftBuild;
+    const version = build.startsWith('__') ? '' : '?v=' + encodeURIComponent(build);
     // Behind a world server (crates/memcraft-server) `api/world` answers: load
     // its world instead of the embedded one, and Save posts to it (see
     // src/server.rs, which reads `window.memcraftServer`). Anywhere else (GitHub
@@ -53,8 +85,12 @@
         console.warn('the world server could not be used; showing the embedded world:', e);
       }
     }
-    // Bevy's event loop throws a control-flow "exception" once it takes over; it is not an error.
-    probeServer().then(init).catch((e) => { if (!String(e).includes('Using exceptions for control flow')) throw e; });
+    async function start() {
+      await probeServer();
+      const { default: init } = await import('./memcraft-viewer.js' + version);
+      await init({ module_or_path: 'memcraft-viewer_bg.wasm' + version });
+    }
+    start().catch(memcraftProblem);
     // Hide the loading notice once Bevy has started drawing.
     const hide = () => document.getElementById('loading').remove();
     new MutationObserver((_, o) => { o.disconnect(); hide(); })

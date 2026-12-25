@@ -64,6 +64,21 @@ const KEYS: [KeyCode; 9] = [
 const SLOT: f32 = 46.0;
 const BORDER: f32 = 3.0;
 const ICON: f32 = 32.0;
+const GAP: f32 = 4.0;
+/// The smallest a slot gets on a narrow window (a phone held upright).
+const MIN_SLOT: f32 = 28.0;
+
+/// The slot size that fits the bar (nine slots and the touch screen's "...")
+/// across a window `width` logical pixels wide, and its icon size.
+pub fn fitted_slot(width: f32) -> (f32, f32) {
+    let slot = ((width - 16.0 - 9.0 * GAP) / 10.0).clamp(MIN_SLOT, SLOT);
+    let icon = if slot >= SLOT { ICON } else { slot - 2.0 * BORDER - 4.0 };
+    (slot, icon)
+}
+
+/// A box sized as a slot: the slots and the "..." button.
+#[derive(Component)]
+struct SlotSized;
 
 const SLOT_FILL: Color = Color::srgba(0.08, 0.08, 0.08, 0.6);
 const EDGE: Color = Color::srgba(0.0, 0.0, 0.0, 0.7);
@@ -80,7 +95,7 @@ impl Plugin for HotbarPlugin {
         app.init_resource::<Hotbar>()
             // After `Startup`, so the atlas `setup` inserts is there.
             .add_systems(PostStartup, spawn_ui)
-            .add_systems(Update, (select_by_key.run_if(pointer_locked), refresh_slots, show_name).chain());
+            .add_systems(Update, ((select_by_key.run_if(pointer_locked), refresh_slots, show_name).chain(), fit_to_window));
     }
 }
 
@@ -143,7 +158,7 @@ fn spawn_ui(mut commands: Commands, atlas: Res<AtlasImage>) {
                 TextColor(Color::NONE),
                 BlockName,
             ));
-            root.spawn(Node { column_gap: px(4), ..default() }).with_children(|bar| {
+            root.spawn(Node { column_gap: px(GAP), ..default() }).with_children(|bar| {
                 for i in 0..9 {
                     bar.spawn((
                         Node {
@@ -157,6 +172,7 @@ fn spawn_ui(mut commands: Commands, atlas: Res<AtlasImage>) {
                         BackgroundColor(SLOT_FILL),
                         BorderColor::all(EDGE),
                         SlotBox(i),
+                        SlotSized,
                         // A tap selects it (see `touch`).
                         TouchTarget::Slot(i),
                     ))
@@ -176,9 +192,27 @@ fn spawn_ui(mut commands: Commands, atlas: Res<AtlasImage>) {
                     });
                 }
                 // On a touch screen, the way into the block picker (B).
-                bar.spawn(touch::control(TouchTarget::Key(KeyCode::KeyB), None, "...", SLOT));
+                bar.spawn((touch::control(TouchTarget::Key(KeyCode::KeyB), None, "...", SLOT), SlotSized));
             });
         });
+}
+
+/// Shrinks the bar to fit a narrow window (a phone held upright).
+fn fit_to_window(
+    window: Single<Ref<Window>, With<bevy::window::PrimaryWindow>>,
+    mut boxes: Query<&mut Node, (With<SlotSized>, Without<SlotIcon>)>,
+    mut icons: Query<&mut Node, (With<SlotIcon>, Without<SlotSized>)>,
+) {
+    if !window.is_changed() {
+        return;
+    }
+    let (slot, icon) = fitted_slot(window.width());
+    for mut node in &mut boxes {
+        (node.width, node.height) = (px(slot), px(slot));
+    }
+    for mut node in &mut icons {
+        (node.width, node.height) = (px(icon), px(icon));
+    }
 }
 
 /// Keeps the icons and the selection border in line with the [`Hotbar`].

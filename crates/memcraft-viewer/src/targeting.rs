@@ -462,6 +462,7 @@ mod tests {
             .init_resource::<Hotbar>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<WorldMouse>()
+            .init_resource::<crate::controls::TouchMode>()
             .add_systems(PreUpdate, track_world_mouse)
             .add_systems(Update, pick_block);
         let mut cursor = CursorOptions::default();
@@ -538,6 +539,7 @@ mod tests {
             .init_resource::<PendingReleases>()
             .init_resource::<Modal>()
             .init_resource::<WorldMouse>()
+            .init_resource::<crate::controls::TouchMode>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<EditSign>()

@@ -16,7 +16,7 @@
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
-use crate::controls::{grab_pointer, is_locked, set_locked, Modal};
+use crate::controls::{grab_pointer, is_locked, set_locked, Modal, TouchMode};
 
 /// Whether the running viewer can save its world. Off until a saver exists
 /// (and for good in read-only builds); the menu greys out Save while it is.
@@ -46,6 +46,9 @@ enum MenuAction {
     /// Fills the screen, or stops filling it (only where that is possible:
     /// not in an iPhone's browser).
     FullScreen,
+    /// Loads the page again past every cache (only in the browser): a phone
+    /// has no forced reload.
+    Reload,
     /// Shows or hides the help text.
     Controls,
 }
@@ -57,6 +60,7 @@ impl MenuAction {
             Self::Save if save_available => save_label,
             Self::Save => "Save (not available)",
             Self::FullScreen => "Full screen",
+            Self::Reload => "Reload latest version",
             Self::Controls => "Controls",
         }
     }
@@ -68,13 +72,26 @@ struct MenuRoot;
 #[derive(Component)]
 struct ControlsHelp;
 
+/// The buttons' box: one column, or two on a short window (a phone held
+/// sideways), so the help still fits under them.
+#[derive(Component)]
+struct ButtonBox;
+
+const BUTTON_WIDTH: f32 = 260.0;
+const GAP: f32 = 10.0;
+/// Windows shorter than this (logical pixels) get two columns of buttons.
+const SHORT: f32 = 560.0;
+
 const HELP: &str = "Click or Resume to look around (Esc releases the mouse)\n\
 WASD move - Q/E down/up - Shift fast - scroll: speed\n\
 F: fly/walk (walk: Space jumps) - 1-9: choose block - B: block picker (Esc closes)\n\
 Left click: break block - Middle click: pick block - F3: coordinates\n\
-Right click: use a door, lever or button, edit a sign, open a chest (click a stack to take it, Shift-click: first free slot), or place block\n\
-Touch: drag to look - tap: use or place - touch and hold: break - arrows: move\n\
-Jump (walking) or Up/Down (flying) - Fly/Walk - ...: block picker - ||: this menu";
+Right click: use a door, lever or button, edit a sign, open a chest (click a stack to take it, Shift-click: first free slot), or place block";
+
+/// The help on a touch screen (see `touch`), which has none of the keys.
+const TOUCH_HELP: &str = "Drag to look around. Tap: use the block in the crosshair, or place one against it. \
+Touch and hold: break it. Arrows: move. Jump (walking) or Up/Down (flying). \
+Fly/Walk switches. Tap a slot to choose it; ... opens the blocks. || brings back this menu.";
 
 const BACKDROP: Color = Color::srgba(0.0, 0.0, 0.0, 0.55);
 const BUTTON: Color = Color::srgb(0.30, 0.30, 0.30);
@@ -91,7 +108,7 @@ impl Plugin for MenuPlugin {
             Update,
             // After `grab_pointer`, so the lock a press on Resume sets is not
             // taken by it as a release.
-            (show_menu, press_buttons, style_buttons).after(grab_pointer),
+            (show_menu, press_buttons, style_buttons, fit_to_screen).after(grab_pointer),
         );
     }
 }
@@ -118,24 +135,65 @@ fn spawn_menu(mut commands: Commands, save: Res<SaveAvailable>, label: Res<SaveL
         ))
         .with_children(|menu| {
             menu.spawn((Text::new("MemCraft"), TextFont { font_size: FontSize::Px(32.0), ..default() }, TextColor(TEXT)));
-            let actions = [MenuAction::Resume, MenuAction::Save, MenuAction::FullScreen, MenuAction::Controls];
-            for action in actions.into_iter().filter(|a| *a != MenuAction::FullScreen || full_screen_possible()) {
-                menu.spawn((
-                    Button,
-                    action,
-                    Node { width: px(260), height: px(40), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
-                    BackgroundColor(BUTTON),
-                ))
-                .with_child((Text::new(action.label(save.0, label.0)), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(TEXT)));
-            }
+            let actions = [MenuAction::Resume, MenuAction::Save, MenuAction::FullScreen, MenuAction::Reload, MenuAction::Controls];
+            let available = |a: &MenuAction| match a {
+                MenuAction::FullScreen => full_screen_possible(),
+                MenuAction::Reload => page::reload_possible(),
+                _ => true,
+            };
+            menu.spawn((
+                ButtonBox,
+                Node {
+                    width: px(BUTTON_WIDTH),
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::Center,
+                    column_gap: px(GAP),
+                    row_gap: px(GAP),
+                    ..default()
+                },
+            ))
+            .with_children(|buttons| {
+                for action in actions.into_iter().filter(available) {
+                    buttons
+                        .spawn((
+                            Button,
+                            action,
+                            Node { width: px(BUTTON_WIDTH), height: px(40), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+                            BackgroundColor(BUTTON),
+                        ))
+                        .with_child((Text::new(action.label(save.0, label.0)), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(TEXT)));
+                }
+            });
             menu.spawn((
                 ControlsHelp,
-                Node { display: Display::None, margin: UiRect::top(px(10)), ..default() },
+                // Wrapped to the window, so a phone shows all of it.
+                Node { display: Display::None, max_width: percent(92), margin: UiRect::top(px(GAP)), ..default() },
                 Text::new(HELP),
+                TextLayout::justify(Justify::Center),
                 TextFont { font_size: FontSize::Px(14.0), ..default() },
                 TextColor(TEXT),
             ));
+            if let Some(build) = page::build() {
+                menu.spawn((Text::new(format!("build {build}")), TextFont { font_size: FontSize::Px(11.0), ..default() }, TextColor(TEXT_DISABLED)));
+            }
         });
+}
+
+/// Two columns of buttons on a short window, and the help for the way the
+/// game is played (keys, or touch).
+fn fit_to_screen(
+    window: Single<Ref<Window>, With<PrimaryWindow>>,
+    touch: Res<TouchMode>,
+    mut buttons: Single<&mut Node, With<ButtonBox>>,
+    mut help: Single<&mut Text, With<ControlsHelp>>,
+) {
+    if window.is_changed() {
+        let columns = if window.height() < SHORT { 2.0 } else { 1.0 };
+        buttons.width = px(columns * BUTTON_WIDTH + (columns - 1.0) * GAP);
+    }
+    if touch.is_changed() {
+        help.0 = (if touch.0 { TOUCH_HELP } else { HELP }).to_string();
+    }
 }
 
 /// The menu is up exactly while the pointer is free, and no dialog has it.
@@ -158,6 +216,7 @@ fn press_buttons(
         match action {
             MenuAction::Resume => set_locked(cursor, true),
             MenuAction::FullScreen => toggle_full_screen(window),
+            MenuAction::Reload => page::reload(),
             MenuAction::Save if save.0 => {
                 saves.write(SaveRequested);
             }
@@ -165,6 +224,46 @@ fn press_buttons(
             MenuAction::Controls => help.display = if help.display == Display::None { Display::Flex } else { Display::None },
         }
     }
+}
+
+/// What the web page (index.html) offers: its build id, and a reload past
+/// every cache. Neither exists natively.
+#[cfg(target_arch = "wasm32")]
+mod page {
+    use wasm_bindgen::{JsCast, JsValue};
+
+    fn global(name: &str) -> Option<JsValue> {
+        let window = web_sys::window()?;
+        js_sys::Reflect::get(&window, &JsValue::from_str(name)).ok().filter(|v| !v.is_undefined())
+    }
+
+    /// The build the page belongs to, once `build.sh` has written it in.
+    pub fn build() -> Option<String> {
+        global("memcraftBuild")?.as_string().filter(|b| !b.starts_with("__"))
+    }
+
+    pub fn reload_possible() -> bool {
+        global("memcraftReload").is_some_and(|f| f.is_function())
+    }
+
+    pub fn reload() {
+        if let Some(f) = global("memcraftReload").and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
+            let _ = f.call0(&JsValue::NULL);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod page {
+    pub fn build() -> Option<String> {
+        None
+    }
+
+    pub fn reload_possible() -> bool {
+        false
+    }
+
+    pub fn reload() {}
 }
 
 /// Whether the viewer can fill the screen. In the browser that is the page's
@@ -239,6 +338,7 @@ mod tests {
         app.init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Modal>()
+            .init_resource::<TouchMode>()
             .add_plugins(MenuPlugin)
             .add_systems(Update, grab_pointer);
         app.world_mut().spawn((Window { focused: true, ..default() }, CursorOptions::default(), PrimaryWindow));

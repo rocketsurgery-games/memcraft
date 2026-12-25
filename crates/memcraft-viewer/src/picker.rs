@@ -31,7 +31,7 @@ use crate::catalog::{self, Entry};
 use crate::controls::{grab_pointer, pointer_locked, set_locked, Modal};
 use crate::font::is_typable;
 use crate::hotbar::{tile_rect, Hotbar};
-use crate::touch::TouchMode;
+use crate::controls::TouchMode;
 use crate::AtlasImage;
 
 /// Opens the picker, while the pointer is locked.

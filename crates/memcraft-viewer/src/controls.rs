@@ -43,6 +43,14 @@ pub struct Modal(pub bool);
 #[derive(Resource, Default)]
 pub struct WorldMouse(pub ButtonInput<MouseButton>);
 
+/// Set once the screen has been touched (by `touch`). From then on the game
+/// is played by touch: the mouse neither turns the view nor acts on blocks.
+/// A desktop browser emulating a phone grants the pointer lock and sends
+/// mouse and touch events for the same click, which would otherwise act
+/// twice; a real touch screen has no mouse to lose.
+#[derive(Resource, Default)]
+pub struct TouchMode(pub bool);
+
 pub struct ControlsPlugin;
 
 impl Plugin for ControlsPlugin {
@@ -50,6 +58,7 @@ impl Plugin for ControlsPlugin {
         app.init_resource::<Solids>()
             .init_resource::<Modal>()
             .init_resource::<WorldMouse>()
+            .init_resource::<TouchMode>()
             .add_systems(PreUpdate, track_world_mouse.after(InputSystems))
             .add_systems(
                 Update,
@@ -146,11 +155,12 @@ fn platform_holds_pointer() -> bool {
 pub fn track_world_mouse(
     mouse: Res<ButtonInput<MouseButton>>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    touch: Res<TouchMode>,
     mut world_mouse: ResMut<WorldMouse>,
 ) {
     let world_mouse = &mut world_mouse.0;
     world_mouse.clear();
-    if is_locked(&cursor) && platform_holds_pointer() {
+    if is_locked(&cursor) && platform_holds_pointer() && !touch.0 {
         for button in mouse.get_just_pressed() {
             world_mouse.press(*button);
         }
@@ -211,9 +221,10 @@ pub fn grab_pointer(
 
 fn look(
     motion: Res<AccumulatedMouseMotion>,
+    touch: Res<TouchMode>,
     mut camera: Single<(&mut Transform, &mut Controller)>,
 ) {
-    if motion.delta == Vec2::ZERO {
+    if motion.delta == Vec2::ZERO || touch.0 {
         return;
     }
     let (transform, controller) = &mut *camera;
@@ -347,6 +358,29 @@ mod tests {
         frame(&mut app, button, Interaction::None, false);
         frame(&mut app, button, Interaction::None, true);
         assert!(locked(&mut app));
+    }
+
+    #[test]
+    fn once_the_screen_is_touched_the_mouse_no_longer_acts_on_blocks() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<WorldMouse>()
+            .init_resource::<TouchMode>()
+            .add_systems(Update, track_world_mouse);
+        let mut cursor = CursorOptions::default();
+        set_locked(&mut cursor, true);
+        app.world_mut().spawn((Window::default(), cursor, PrimaryWindow));
+        let click = |app: &mut App| {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.press(BREAK_BUTTON);
+            mouse.release(BREAK_BUTTON);
+            app.update();
+            app.world().resource::<WorldMouse>().0.just_pressed(BREAK_BUTTON)
+        };
+        assert!(click(&mut app), "a click with the pointer locked reaches the world");
+        app.world_mut().resource_mut::<TouchMode>().0 = true;
+        assert!(!click(&mut app), "in touch mode only touches act (a phone emulator sends both)");
     }
 
     #[test]

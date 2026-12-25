@@ -22,4 +22,11 @@ if command -v wasm-opt >/dev/null; then
   wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
     --enable-nontrapping-float-to-int --enable-reference-types --enable-multivalue -o "$out/memcraft-viewer_bg.wasm" "$out/memcraft-viewer_bg.wasm"
 fi
+# The page names its script and wasm with the build id (see index.html), so a
+# cached page and the files it loads always belong together.
+wasm="$out/memcraft-viewer_bg.wasm"
+sum=$( (sha256sum "$wasm" 2>/dev/null || shasum -a 256 "$wasm") | cut -c1-10)
+build="$(git rev-parse --short HEAD 2>/dev/null || echo dev)-$sum"
+sed "s/__MEMCRAFT_BUILD__/$build/" crates/memcraft-viewer/web/index.html > "$out/index.html"
+echo "build $build"
 ls -lh "$out"

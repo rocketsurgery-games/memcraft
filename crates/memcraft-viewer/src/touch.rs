@@ -28,6 +28,7 @@ use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
+pub use crate::controls::TouchMode;
 use crate::controls::{is_locked, track_world_mouse, Controller, Modal, Mode, WorldMouse, BREAK_BUTTON, PLACE_BUTTON};
 use crate::hotbar::Hotbar;
 
@@ -40,11 +41,6 @@ pub const REPEAT_SECS: f32 = 0.3;
 /// Radians of turn per logical pixel of drag: a swipe across a phone held
 /// sideways turns the view about half way round.
 const TURN_PER_PX: f32 = 0.25 * PI / 180.0;
-
-/// Set once the screen has been touched: from then on the on-screen controls
-/// show while playing, and dialogs behave for fingers (see `picker`).
-#[derive(Resource, Default)]
-pub struct TouchMode(pub bool);
 
 /// What touching a node does: hold a key while the finger is on it, or
 /// select a hotbar slot.
@@ -62,6 +58,18 @@ pub struct TouchOnly(pub Option<Mode>);
 /// The Fly/Walk button's label: what pressing it switches to.
 #[derive(Component)]
 struct ModeLabel;
+
+/// The D-pad and the side buttons, in the bottom corners: beside the hotbar
+/// on a wide screen, above it on an upright phone, where it spans the width.
+#[derive(Component)]
+struct Corner;
+
+/// How far up from the bottom the corner controls sit, for a window of this
+/// size: above the hotbar (its slots, and the item name over them) when the
+/// window is taller than wide.
+fn corner_bottom(size: Vec2) -> f32 {
+    if size.y > size.x { 12.0 + crate::hotbar::fitted_slot(size.x).0 + 6.0 + 20.0 + 12.0 } else { 18.0 }
+}
 
 pub struct TouchPlugin;
 
@@ -288,7 +296,7 @@ fn spawn_controls(mut commands: Commands) {
     let row = || Node { column_gap: px(GAP), ..default() };
     let gap = || Node { width: px(BUTTON), height: px(BUTTON), ..default() };
     // The D-pad.
-    commands.spawn((corner(Some(18.0), None), GlobalZIndex(5))).with_children(|pad| {
+    commands.spawn((corner(Some(18.0), None), Corner, GlobalZIndex(5))).with_children(|pad| {
         pad.spawn(control(TouchTarget::Key(KeyCode::KeyW), None, "^", BUTTON));
         pad.spawn(row()).with_children(|r| {
             r.spawn(control(TouchTarget::Key(KeyCode::KeyA), None, "<", BUTTON));
@@ -299,7 +307,7 @@ fn spawn_controls(mut commands: Commands) {
     });
     // Jump or up and down, and the switch between walking and flying (its
     // label is the mode it switches to).
-    commands.spawn((corner(None, Some(18.0)), GlobalZIndex(5))).with_children(|side| {
+    commands.spawn((corner(None, Some(18.0)), Corner, GlobalZIndex(5))).with_children(|side| {
         side.spawn(control(TouchTarget::Key(KeyCode::KeyE), Some(Mode::Fly), "Up", BUTTON));
         side.spawn(control(TouchTarget::Key(KeyCode::KeyQ), Some(Mode::Fly), "Down", BUTTON));
         side.spawn(control(TouchTarget::Key(KeyCode::Space), Some(Mode::Walk), "Jump", BUTTON));
@@ -315,15 +323,22 @@ fn spawn_controls(mut commands: Commands) {
 
 /// Shows the controls in [`TouchMode`] while playing, each in its movement
 /// mode, and names the mode the Fly/Walk button switches to.
+#[allow(clippy::type_complexity)]
 fn show_controls(
     mode: Res<TouchMode>,
-    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    window: Single<(Ref<Window>, &CursorOptions), With<PrimaryWindow>>,
     modal: Res<Modal>,
     controller: Single<&Controller>,
-    mut nodes: Query<(&TouchOnly, &mut Node)>,
+    mut nodes: Query<(&TouchOnly, &mut Node), Without<Corner>>,
+    mut corners: Query<&mut Node, With<Corner>>,
     mut label: Query<&mut Text, With<ModeLabel>>,
 ) {
-    let playing = mode.0 && is_locked(&cursor) && !modal.0;
+    let (window, cursor) = &*window;
+    if window.is_changed() {
+        let bottom = px(corner_bottom(window.size()));
+        corners.iter_mut().for_each(|mut node| node.bottom = bottom);
+    }
+    let playing = mode.0 && is_locked(cursor) && !modal.0;
     for (TouchOnly(only), mut node) in &mut nodes {
         let display = if playing && only.is_none_or(|m| m == controller.mode) { Display::Flex } else { Display::None };
         if node.display != display {
@@ -517,6 +532,19 @@ mod tests {
             assert_eq!(app.world().resource::<Hotbar>().selected, 5);
             assert!(!app.world().resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyW));
         }
+    }
+
+    #[test]
+    fn on_an_upright_phone_the_controls_sit_above_the_hotbar_which_fits_the_width() {
+        use crate::hotbar::fitted_slot;
+        // A phone held sideways: full-size slots, controls at the bottom.
+        assert_eq!(fitted_slot(844.0).0, 46.0);
+        assert_eq!(corner_bottom(Vec2::new(844.0, 390.0)), 18.0);
+        // Upright: the bar (ten boxes and their gaps) fits across, and the
+        // controls clear its top.
+        let (slot, icon) = fitted_slot(390.0);
+        assert!(10.0 * slot + 9.0 * 4.0 <= 390.0 - 16.0 && icon < slot, "{slot} {icon}");
+        assert!(corner_bottom(Vec2::new(390.0, 844.0)) > 12.0 + slot + 20.0);
     }
 
     #[test]
