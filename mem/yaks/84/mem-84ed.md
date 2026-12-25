@@ -23,3 +23,14 @@ moved: hairy -> shaving
 *mobile-ui · commit: d65a59f*
 
 Fixed in `d65a59f` (pushed; see its commit message for the shape of the fix). Tests: 195 viewer tests pass, clippy clean. Waiting on Joel's try on a real phone before shearing.
+
+#### 2026-12-25T15:50:12Z
+
+*mobile-ui*
+
+Local check of the real build (`build.sh`, served on localhost and opened in a browser):
+
+- The page loaded `memcraft-viewer.js?v=f7989e3-895cf750d3` and the matching wasm, and the viewer started (world meshed, mobs drawn).
+- A failing module import showed "MemCraft hit a problem: Importing a module script failed." in the page's box, with its Reload button.
+
+After this deploy, the page itself can still be up to about 10 minutes old (GitHub Pages and Netlify cache it), but it always loads its own matching files. The menu's "Reload latest version" fetches the page past every cache.
