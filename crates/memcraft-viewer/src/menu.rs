@@ -43,6 +43,9 @@ pub struct SaveRequested;
 enum MenuAction {
     Resume,
     Save,
+    /// Fills the screen, or stops filling it (only where that is possible:
+    /// not in an iPhone's browser).
+    FullScreen,
     /// Shows or hides the help text.
     Controls,
 }
@@ -53,6 +56,7 @@ impl MenuAction {
             Self::Resume => "Resume",
             Self::Save if save_available => save_label,
             Self::Save => "Save (not available)",
+            Self::FullScreen => "Full screen",
             Self::Controls => "Controls",
         }
     }
@@ -68,7 +72,9 @@ const HELP: &str = "Click or Resume to look around (Esc releases the mouse)\n\
 WASD move - Q/E down/up - Shift fast - scroll: speed\n\
 F: fly/walk (walk: Space jumps) - 1-9: choose block - B: block picker (Esc closes)\n\
 Left click: break block - Middle click: pick block - F3: coordinates\n\
-Right click: use a door, lever or button, edit a sign, open a chest (click a stack to take it, Shift-click: first free slot), or place block";
+Right click: use a door, lever or button, edit a sign, open a chest (click a stack to take it, Shift-click: first free slot), or place block\n\
+Touch: drag to look - tap: use or place - touch and hold: break - arrows: move\n\
+Jump (walking) or Up/Down (flying) - Fly/Walk - ...: block picker - ||: this menu";
 
 const BACKDROP: Color = Color::srgba(0.0, 0.0, 0.0, 0.55);
 const BUTTON: Color = Color::srgb(0.30, 0.30, 0.30);
@@ -100,8 +106,9 @@ fn spawn_menu(mut commands: Commands, save: Res<SaveAvailable>, label: Res<SaveL
                 height: percent(100),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                // From a fixed height, so that showing the help moves nothing else.
-                padding: UiRect::top(px(200)),
+                // From a fixed height, so that showing the help moves nothing
+                // else; a share of the window, so a phone shows it all.
+                padding: UiRect::top(percent(15)),
                 row_gap: px(10),
                 ..default()
             },
@@ -111,7 +118,8 @@ fn spawn_menu(mut commands: Commands, save: Res<SaveAvailable>, label: Res<SaveL
         ))
         .with_children(|menu| {
             menu.spawn((Text::new("MemCraft"), TextFont { font_size: FontSize::Px(32.0), ..default() }, TextColor(TEXT)));
-            for action in [MenuAction::Resume, MenuAction::Save, MenuAction::Controls] {
+            let actions = [MenuAction::Resume, MenuAction::Save, MenuAction::FullScreen, MenuAction::Controls];
+            for action in actions.into_iter().filter(|a| *a != MenuAction::FullScreen || full_screen_possible()) {
                 menu.spawn((
                     Button,
                     action,
@@ -142,12 +150,14 @@ fn press_buttons(
     buttons: Query<(&Interaction, &MenuAction), Changed<Interaction>>,
     save: Res<SaveAvailable>,
     mut saves: MessageWriter<SaveRequested>,
-    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mut window: Single<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut help: Single<&mut Node, With<ControlsHelp>>,
 ) {
+    let (window, cursor) = &mut *window;
     for (_, action) in buttons.iter().filter(|(i, _)| **i == Interaction::Pressed) {
         match action {
-            MenuAction::Resume => set_locked(&mut cursor, true),
+            MenuAction::Resume => set_locked(cursor, true),
+            MenuAction::FullScreen => toggle_full_screen(window),
             MenuAction::Save if save.0 => {
                 saves.write(SaveRequested);
             }
@@ -155,6 +165,40 @@ fn press_buttons(
             MenuAction::Controls => help.display = if help.display == Display::None { Display::Flex } else { Display::None },
         }
     }
+}
+
+/// Whether the viewer can fill the screen. In the browser that is the page's
+/// Fullscreen API, which an iPhone's browser does not offer.
+#[cfg(target_arch = "wasm32")]
+fn full_screen_possible() -> bool {
+    web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.fullscreen_enabled())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn full_screen_possible() -> bool {
+    true
+}
+
+/// In the browser, asks the page directly: the player can leave full screen
+/// by the browser's own means, which the window's mode would not know about.
+/// The request answers a tap (a frame ago), which browsers allow.
+#[cfg(target_arch = "wasm32")]
+fn toggle_full_screen(_: &mut Window) {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+    if document.fullscreen_element().is_some() {
+        document.exit_fullscreen();
+    } else if let Some(page) = document.document_element() {
+        let _ = page.request_fullscreen();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn toggle_full_screen(window: &mut Window) {
+    use bevy::window::{MonitorSelection, WindowMode};
+    window.mode = match window.mode {
+        WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        _ => WindowMode::Windowed,
+    };
 }
 
 /// Hover highlight, and Save's label and greying while it is unavailable.

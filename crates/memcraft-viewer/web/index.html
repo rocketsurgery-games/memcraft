@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- No pinch zoom: every touch belongs to the game. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <!-- An iPhone's browser cannot fill the screen; added to the home screen, the page can. -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>MemCraft</title>
   <script>
     // The page's files are relative to it, so it must be addressed as a
@@ -14,6 +20,12 @@
   </script>
   <style>
     html, body { margin: 0; height: 100%; background: #87b8fa; overflow: hidden; }
+    /* Touches go to the game: no scrolling, zooming, selecting, or the
+       long-press callout and magnifier (touch and hold breaks a block). */
+    html, body, #memcraft {
+      touch-action: none; user-select: none; -webkit-user-select: none;
+      -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    }
     #memcraft { display: block; width: 100%; height: 100%; outline: none; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; font: 16px system-ui, sans-serif; color: #234; pointer-events: none; }
   </style>

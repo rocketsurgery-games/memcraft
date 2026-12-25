@@ -2,7 +2,8 @@
 //! them are placed; other items are only carried (moved to and from
 //! containers, see `container_view`). The plugin owns the [`Hotbar`]
 //! resource, draws it along the bottom of the window, and lets the number
-//! keys 1-9 choose a slot (while the pointer is locked).
+//! keys 1-9 choose a slot (while the pointer is locked); on a touch screen a
+//! tap on a slot does (see `touch`).
 
 use bevy::prelude::*;
 
@@ -10,6 +11,7 @@ use crate::AtlasImage;
 use crate::blocks::atlas;
 use crate::controls::pointer_locked;
 use crate::items::{self, Stack};
+use crate::touch::{self, TouchTarget};
 
 /// A placeable block: Pocket Edition `(id, data)`.
 pub type Block = (u8, u8);
@@ -155,6 +157,8 @@ fn spawn_ui(mut commands: Commands, atlas: Res<AtlasImage>) {
                         BackgroundColor(SLOT_FILL),
                         BorderColor::all(EDGE),
                         SlotBox(i),
+                        // A tap selects it (see `touch`).
+                        TouchTarget::Slot(i),
                     ))
                     .with_children(|slot| {
                         slot.spawn((
@@ -171,6 +175,8 @@ fn spawn_ui(mut commands: Commands, atlas: Res<AtlasImage>) {
                         ));
                     });
                 }
+                // On a touch screen, the way into the block picker (B).
+                bar.spawn(touch::control(TouchTarget::Key(KeyCode::KeyB), None, "...", SLOT));
             });
         });
 }

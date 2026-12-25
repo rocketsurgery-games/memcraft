@@ -16,7 +16,7 @@ out=crates/memcraft-viewer/web/dist
 rm -rf "$out"
 wasm-bindgen --no-typescript --remove-name-section --remove-producers-section --target web --out-dir "$out" --out-name memcraft-viewer \
   target/wasm32-unknown-unknown/wasm-release/memcraft-viewer.wasm
-cp crates/memcraft-viewer/web/index.html "$out/"
+cp crates/memcraft-viewer/web/index.html crates/memcraft-viewer/web/manifest.webmanifest "$out/"
 if command -v wasm-opt >/dev/null; then
   # Allow the post-MVP features rustc's wasm32 target emits by default.
   wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \

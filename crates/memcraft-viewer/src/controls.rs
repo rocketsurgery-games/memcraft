@@ -97,7 +97,7 @@ impl Controller {
     }
 
     /// Turns by a mouse delta in pixels; pitch stops at straight up and down.
-    fn turn(&mut self, delta: Vec2) {
+    pub(crate) fn turn(&mut self, delta: Vec2) {
         self.yaw -= delta.x * self.sensitivity;
         self.pitch = (self.pitch - delta.y * self.sensitivity).clamp(-FRAC_PI_2, FRAC_PI_2);
     }
@@ -108,7 +108,7 @@ impl Controller {
         self.yaw
     }
 
-    fn rotation(&self) -> Quat {
+    pub(crate) fn rotation(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
     }
 }

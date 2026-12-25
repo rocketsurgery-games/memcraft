@@ -13,7 +13,8 @@
 //! left click to break the block in the crosshair, right click to use a door,
 //! lever or button, open a chest or other container to look inside, or else to
 //! place a block, middle click to pick the block, F3 to show the camera's
-//! coordinates.
+//! coordinates. On a touch screen, on-screen controls stand in for these (see
+//! `touch`).
 
 mod blocks;
 mod buttons;
@@ -44,6 +45,7 @@ mod sign_editor;
 mod signs;
 mod targeting;
 mod toast;
+mod touch;
 mod world;
 
 use bevy::asset::RenderAssetUsages;
@@ -91,7 +93,7 @@ fn main() {
         }))
         .add_plugins((ControlsPlugin, targeting::TargetingPlugin, buttons::ButtonsPlugin, menu::MenuPlugin, signs::SignsPlugin, sign_editor::SignEditorPlugin, container_view::ContainerViewPlugin, toast::ToastPlugin, picker::PickerPlugin, coords::CoordsPlugin))
         .insert_resource(ClearColor(SKY))
-        .add_plugins(hotbar::HotbarPlugin)
+        .add_plugins((hotbar::HotbarPlugin, touch::TouchPlugin))
         .add_systems(Startup, setup)
         // After `Startup`, so the world and materials `setup` inserts are there.
         .add_systems(PostStartup, (entities::spawn, mobs::spawn))

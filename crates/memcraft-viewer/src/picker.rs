@@ -11,17 +11,27 @@
 //! The player's controls act only while the pointer is locked (see
 //! `controls`), so typing never moves the player and the number keys don't
 //! change the slot. The hotbar stays visible under the panel.
+//!
+//! Close, the button, goes straight back to the game (it locks the pointer
+//! again). On a touch screen ([`TouchMode`]) there is no keyboard: the search
+//! box is hidden, a drag scrolls the grid, and a block is picked when a finger
+//! lifts from it without having moved, so that a drag does not pick.
+
+use std::collections::HashMap;
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::input::touch::Touches;
 use bevy::input::ButtonState;
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
 use crate::catalog::{self, Entry};
 use crate::controls::{grab_pointer, pointer_locked, set_locked, Modal};
 use crate::font::is_typable;
 use crate::hotbar::{tile_rect, Hotbar};
+use crate::touch::TouchMode;
 use crate::AtlasImage;
 
 /// Opens the picker, while the pointer is locked.
@@ -88,6 +98,24 @@ struct CountLabel;
 #[derive(Component)]
 struct Tooltip;
 
+/// The search box, hidden on a touch screen.
+#[derive(Component)]
+struct SearchField;
+
+/// The line of instructions under the grid.
+#[derive(Component)]
+struct Hint;
+
+#[derive(Component)]
+struct CloseButton;
+
+const HINT: &str = "Type to search - click a block to put it in the selected slot - Esc: close";
+const TOUCH_HINT: &str = "Tap a slot, then a block to put in it - drag to scroll";
+/// How far (logical pixels) a finger may move and still pick a block.
+const TAP_SLOP: f32 = 10.0;
+const BUTTON: Color = Color::srgb(0.30, 0.30, 0.30);
+const BUTTON_HOVER: Color = Color::srgb(0.42, 0.45, 0.62);
+
 /// The cell's size: a 32 px icon (2x the 16 px tile) in a 3 px border.
 const CELL: f32 = 38.0;
 const BORDER: f32 = 3.0;
@@ -115,7 +143,7 @@ impl Plugin for PickerPlugin {
                 Update,
                 // `type_text` before `open`, so the press of B that opens the
                 // picker is not typed into it.
-                (type_text, open.run_if(pointer_locked), click_cells, show, style_cells, scroll, tooltip)
+                (type_text, open.run_if(pointer_locked), close, click_cells, touch_cells, show, fit_to_touch, style_cells, scroll, drag, tooltip)
                     .chain()
                     .after(grab_pointer),
             );
@@ -153,9 +181,22 @@ fn spawn_ui(mut commands: Commands, atlas: Res<AtlasImage>) {
                 BackgroundColor(PANEL),
             ))
             .with_children(|panel| {
-                panel.spawn((Text::new("Blocks"), text(24.0)));
+                panel
+                    .spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() })
+                    .with_children(|header| {
+                        header.spawn((Text::new("Blocks"), text(24.0)));
+                        header
+                            .spawn((
+                                Button,
+                                CloseButton,
+                                Node { padding: UiRect::axes(px(14), px(6)), ..default() },
+                                BackgroundColor(BUTTON),
+                            ))
+                            .with_child((Text::new("Close"), text(16.0)));
+                    });
                 panel
                     .spawn((
+                        SearchField,
                         Node { height: px(34), padding: UiRect::horizontal(px(10)), align_items: AlignItems::Center, ..default() },
                         BackgroundColor(FIELD),
                     ))
@@ -207,7 +248,7 @@ fn spawn_ui(mut commands: Commands, atlas: Res<AtlasImage>) {
                             ));
                         }
                     });
-                panel.spawn((Text::new("Type to search - click a block to put it in the selected slot - Esc: close"), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(DIM)));
+                panel.spawn((Hint, Text::new(HINT), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(DIM)));
             });
         });
 
@@ -251,15 +292,58 @@ fn type_text(mut keys: MessageReader<KeyboardInput>, mut picker: ResMut<Picker>,
     }
 }
 
-/// A click on a block puts it in the selected slot.
-fn click_cells(cells: Query<(&Interaction, &Cell), Changed<Interaction>>, picker: Res<Picker>, mut hotbar: ResMut<Hotbar>) {
-    if !picker.open {
+/// Close puts the picker away and goes back to the game.
+fn close(
+    mut button: Query<(&Interaction, &mut BackgroundColor), With<CloseButton>>,
+    mut picker: ResMut<Picker>,
+    mut modal: ResMut<Modal>,
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    for (interaction, mut background) in &mut button {
+        background.set_if_neq(BackgroundColor(if *interaction == Interaction::None { BUTTON } else { BUTTON_HOVER }));
+        if picker.open && *interaction == Interaction::Pressed {
+            picker.open = false;
+            modal.0 = false;
+            set_locked(&mut cursor, true);
+        }
+    }
+}
+
+fn pick(n: usize, hotbar: &mut Hotbar) {
+    let entry = &catalog::all()[n];
+    hotbar.set_selected_block((entry.id, entry.data));
+    info!("picked {} for slot {}", entry.name, hotbar.selected + 1);
+}
+
+/// A click on a block puts it in the selected slot (on a touch screen, see
+/// [`touch_cells`] instead).
+fn click_cells(cells: Query<(&Interaction, &Cell), Changed<Interaction>>, picker: Res<Picker>, touch: Res<TouchMode>, mut hotbar: ResMut<Hotbar>) {
+    if !picker.open || touch.0 {
         return;
     }
     for (_, Cell(n)) in cells.iter().filter(|(i, _)| **i == Interaction::Pressed) {
-        let entry = &catalog::all()[*n];
-        hotbar.set_selected_block((entry.id, entry.data));
-        info!("picked {} for slot {}", entry.name, hotbar.selected + 1);
+        pick(*n, &mut hotbar);
+    }
+}
+
+/// On a touch screen, a finger that lifts from a block without having moved
+/// puts it in the selected slot.
+fn touch_cells(
+    picker: Res<Picker>,
+    touch: Res<TouchMode>,
+    touches: Res<Touches>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    cells: Query<(&Cell, &ComputedNode, &UiGlobalTransform)>,
+    mut hotbar: ResMut<Hotbar>,
+) {
+    if !picker.open || !touch.0 {
+        return;
+    }
+    for finger in touches.iter_just_released().filter(|t| t.position().distance(t.start_position()) <= TAP_SLOP) {
+        let at = finger.position() * window.scale_factor();
+        if let Some((Cell(n), _, _)) = cells.iter().find(|(_, node, transform)| node.contains_point(**transform, at)) {
+            pick(*n, &mut hotbar);
+        }
     }
 }
 
@@ -323,6 +407,45 @@ fn scroll(picker: Res<Picker>, wheel: Res<AccumulatedMouseScroll>, mut grid: Sin
     // Not past the end: the layout only clamps what it draws.
     let max = ((node.content_size() - node.size()) * node.inverse_scale_factor()).y.max(0.0);
     position.y = (position.y - pixels).clamp(0.0, max);
+}
+
+/// No keyboard on a touch screen: no search box, and instructions for fingers.
+fn fit_to_touch(
+    picker: Res<Picker>,
+    touch: Res<TouchMode>,
+    mut field: Single<&mut Node, With<SearchField>>,
+    mut hint: Single<&mut Text, With<Hint>>,
+) {
+    if !picker.is_changed() && !touch.is_changed() {
+        return;
+    }
+    field.display = if touch.0 { Display::None } else { Display::Flex };
+    hint.0 = (if touch.0 { TOUCH_HINT } else { HINT }).to_string();
+}
+
+/// On a touch screen, dragging scrolls the grid: each finger moves it by as
+/// much as it moved since the last frame.
+fn drag(
+    picker: Res<Picker>,
+    touches: Res<Touches>,
+    mut last: Local<HashMap<u64, Vec2>>,
+    mut grid: Single<(&mut ScrollPosition, &ComputedNode), With<Grid>>,
+) {
+    let mut moved = 0.0;
+    let mut now = HashMap::new();
+    for finger in touches.iter() {
+        if let Some(before) = last.get(&finger.id()) {
+            moved += finger.position().y - before.y;
+        }
+        now.insert(finger.id(), finger.position());
+    }
+    *last = now;
+    if !picker.open || moved == 0.0 {
+        return;
+    }
+    let (position, node) = &mut *grid;
+    let max = ((node.content_size() - node.size()) * node.inverse_scale_factor()).y.max(0.0);
+    position.y = (position.y - moved).clamp(0.0, max);
 }
 
 /// A label with the name of the block under the pointer, next to it.
@@ -430,6 +553,8 @@ mod tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<Touches>()
+            .init_resource::<TouchMode>()
             .insert_resource(AtlasImage(Handle::default()))
             .add_message::<KeyboardInput>()
             .add_plugins(PickerPlugin)
