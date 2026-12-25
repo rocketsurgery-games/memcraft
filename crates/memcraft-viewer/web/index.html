@@ -28,18 +28,18 @@
     }
     #memcraft { display: block; width: 100%; height: 100%; outline: none; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; font: 16px system-ui, sans-serif; color: #234; pointer-events: none; }
-    #problem { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 90vw; box-sizing: border-box;
+    #problem { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); max-width: 90vw; box-sizing: border-box;
       padding: 16px 20px; background: #fff; color: #222; border-radius: 10px; font: 15px system-ui, sans-serif; text-align: center;
       user-select: text; -webkit-user-select: text; }
     #problem[hidden] { display: none; }
     #problem p { margin: 0 0 12px; overflow-wrap: anywhere; }
-    #problem button { font: inherit; padding: 8px 14px; }
+    #problem button { font: inherit; padding: 8px 14px; margin: 0 4px; }
   </style>
 </head>
 <body>
   <canvas id="memcraft" tabindex="0"></canvas>
   <div id="loading">Loading world…</div>
-  <div id="problem" hidden><p id="problem-text"></p><button id="reload">Reload the latest version</button></div>
+  <div id="problem" hidden><p id="problem-text"></p><button id="dismiss">Dismiss</button><button id="reload">Reload the latest version</button></div>
   <script>
     // Which build this page belongs to: build.sh writes it here, and names the
     // viewer's script and wasm with it (as ?v=), so a cached page always loads
@@ -63,6 +63,34 @@
     addEventListener('error', (e) => memcraftProblem(e.error || e.message));
     addEventListener('unhandledrejection', (e) => memcraftProblem(e.reason));
     document.getElementById('reload').addEventListener('click', () => memcraftReload());
+    document.getElementById('dismiss').addEventListener('click', () => { document.getElementById('problem').hidden = true; });
+
+    // The viewer's "playing" state is a pointer lock (see src/controls.rs), so
+    // Resume and pause ask the browser to lock and unlock the pointer. A touch
+    // screen has none, and Chrome refuses those calls outside a gesture, which
+    // web-sys does not catch. From the first touch the viewer is played by
+    // touch (its TouchMode), and the page answers them itself.
+    addEventListener('touchstart', () => {
+      document.getElementById('memcraft').requestPointerLock = () => Promise.resolve();
+      document.exitPointerLock = () => {};
+    }, { once: true, capture: true });
+
+    // Full screen needs a user gesture, and the start of a touch is not one:
+    // the viewer asks (on the frame after the touch began), and the page acts
+    // when the finger lifts.
+    let fullScreenWanted = false;
+    window.memcraftToggleFullScreen = () => { fullScreenWanted = true; };
+    addEventListener('pointerup', () => {
+      if (!fullScreenWanted) return;
+      fullScreenWanted = false;
+      // Older WebKit (iPads before Safari 16.4) has only the prefixed calls.
+      // Browsers without it at all (an iPhone's) never show the button.
+      const page = document.documentElement;
+      const [target, call] = (document.fullscreenElement || document.webkitFullscreenElement)
+        ? [document, document.exitFullscreen || document.webkitExitFullscreen]
+        : [page, page.requestFullscreen || page.webkitRequestFullscreen];
+      if (call) Promise.resolve(call.call(target)).catch(memcraftProblem);
+    }, true);
   </script>
   <script type="module">
     const build = window.memcraftBuild;

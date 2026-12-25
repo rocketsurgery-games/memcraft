@@ -246,10 +246,21 @@ mod page {
         global("memcraftReload").is_some_and(|f| f.is_function())
     }
 
-    pub fn reload() {
-        if let Some(f) = global("memcraftReload").and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
+    /// Calls the page's function `name`, if it has one.
+    fn call(name: &str) {
+        if let Some(f) = global(name).and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
             let _ = f.call0(&JsValue::NULL);
         }
+    }
+
+    pub fn reload() {
+        call("memcraftReload");
+    }
+
+    /// The page does it when the finger or button lifts: the browser only
+    /// allows it in answer to a gesture, which the start of a touch is not.
+    pub fn toggle_full_screen() {
+        call("memcraftToggleFullScreen");
     }
 }
 
@@ -278,17 +289,12 @@ fn full_screen_possible() -> bool {
     true
 }
 
-/// In the browser, asks the page directly: the player can leave full screen
-/// by the browser's own means, which the window's mode would not know about.
-/// The request answers a tap (a frame ago), which browsers allow.
+/// In the browser, the page does it (see `page`): it knows whether the
+/// player left full screen by the browser's own means, and it can act on a
+/// gesture.
 #[cfg(target_arch = "wasm32")]
 fn toggle_full_screen(_: &mut Window) {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
-    if document.fullscreen_element().is_some() {
-        document.exit_fullscreen();
-    } else if let Some(page) = document.document_element() {
-        let _ = page.request_fullscreen();
-    }
+    page::toggle_full_screen();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
